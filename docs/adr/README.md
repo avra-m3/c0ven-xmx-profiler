@@ -8,3 +8,4 @@ Each record covers one decision. To change one, add a record and link the two.
 - [0004: time paired native dispatches](0004-kernel-timing.md)
 - [0005: prepare isolated engine comparisons](0005-comparison-trees.md)
 - [0006: run served comparisons under full model admission](0006-served-comparisons.md)
+- [0007: scope schedule reuse to the evidence](0007-tuning-scope.md)

@@ -20,9 +20,17 @@ class Comparison(unittest.TestCase):
         self.folder = self.run / "trials/test"
         self.folder.mkdir(parents=True)
         (self.run / "manifest.json").write_text(json.dumps(self.manifest))
-        self.decision = {"production": "production", "repeated": ["other"], "nominee": None}
+        self.decision = {
+            "scope": {"gpu": {"device_id": 1}},
+            "production": "production",
+            "repeated": ["other"],
+            "nominee": None,
+        }
         self.rank = self.enterContext(patch.object(comparison, "_trial"))
-        self.rank.return_value = ([{**r, "promising": False} for _, r in self.rows], {"workloads": []})
+        self.rank.return_value = (
+            [{**r, "promising": False} for _, r in self.rows],
+            {"workloads": [], "scope": self.decision["scope"]},
+        )
 
     def choose(self, exploratory=False):
         (self.folder / "decision.json").write_text(json.dumps(self.decision))
@@ -43,6 +51,11 @@ class Comparison(unittest.TestCase):
             self.choose(True)
         self.decision["repeated"] = []
         with self.assertRaisesRegex(ValueError, "independent"):
+            self.choose(True)
+
+    def test_cannot_relabel_gpu(self):
+        self.decision["scope"] = {"gpu": {"device_id": 2}}
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
             self.choose(True)
 
     def test_confirmed_result(self):

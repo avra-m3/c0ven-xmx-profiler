@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from profiler import correctness as checks
+from profiler.kernels.attention import QWEN4
 from profiler.kernels.attention_test import verdict
 
 _NATIVE = "NATIVE 20.1.0 1\n"
@@ -68,6 +69,16 @@ class Correctness(unittest.TestCase):
     def test_truncated_results(self):
         self.assertEqual(verdict(0, _NATIVE + _CASE * 11 + "PASS\n"), "DEVICE_FAILURE")
         self.assertEqual(verdict(1, _NATIVE + "wrote past attention output"), "NUMERICAL_FAILURE")
+
+    def test_qwen4_requires_its_own_cases_and_failing_control(self):
+        one = _CASE.replace("12 query", "16 query")
+        two = _CASE.replace("12 query", "8 query")
+        cases = _CASE * 9 + one + two * 2
+        self.assertEqual(verdict(0, cases + "PASS\n", QWEN4), "PASS")
+        self.assertEqual(verdict(0, _PASS, QWEN4), "DEVICE_FAILURE")
+        failure = cases + "1 case(s) over tolerance"
+        self.assertEqual(verdict(1, failure.replace(" ok", " FAIL", 1), QWEN4), "DEVICE_FAILURE")
+        self.assertEqual(verdict(1, failure.replace(one, one.replace(" ok", " FAIL")), QWEN4), "NUMERICAL_FAILURE")
 
     def test_launcher_contract(self):
         launcher = self.root / "launcher"

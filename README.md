@@ -1,6 +1,6 @@
 # c0ven XMX profiler
 
-Offline schedule search for [c0ven](https://github.com/avra-m3/c0ven) on Intel Xe2.
+Prompt attention schedule search for [c0ven](https://github.com/avra-m3/c0ven) on Intel Xe2.
 The profiler builds the engine's kernels and matching host objects in private directories.
 Enumeration and compilation need no GPU. The numerical checks need a GPU but no model files.
 
@@ -9,10 +9,12 @@ Enumeration and compilation need no GPU. The numerical checks need a GPU but no 
 Use Python 3.12 or later. The profiler uses the standard library.
 
 ```sh
+python3 tune.py qwen4-attention --plan
 python3 tune.py flash-next-attention --plan
 ```
 
-Each line is one JSON object. Flash-Next attention has 27 combinations before filtering:
+Each line is one JSON object. Qwen4-35B-A3B has 16 query heads and eight slots per KV head.
+Flash-Next has 24 query heads and 16 slots per KV head. Each kernel has 27 combinations before filtering:
 
 | Parameter | Values | Unit |
 | --- | --- | --- |
@@ -28,7 +30,7 @@ non-integer values are input errors.
 ## Build and screen
 
 Use a clean, trusted c0ven Git clone at the revision to compare. The example uses
-[6868bcc](https://github.com/avra-m3/c0ven/tree/6868bcc37dd8d7177ee460fc8dd99ed548d4f2ec).
+[cdd110e](https://github.com/avra-m3/c0ven/tree/cdd110e18c443495d4c58dabd23c7290b00a68fa).
 Build its `engine` image, not its serving image. Run from the profiler directory on Linux x86-64.
 The output mount must be writable by the image user (UID 1000).
 
@@ -46,11 +48,12 @@ Inside the container, make the independent reference build and start the sweep:
 ```sh
 cmake -GNinja -S /src -B /out/base -DENGINE_WERROR=ON -DCMAKE_BUILD_TYPE=Release \
   -DENGINE_CPU_LEVELS=x64 -DENGINE_AOT_DEVICES=bmg-g21
-ninja -C /out/base kernel_qwen4exp_attn
-python3 tune.py flash-next-attention --offline --source /src --device bmg-g21 \
-  --baseline /out/base/kernels/20.1.0/qwen4exp_attn.bin --out /out/run
+ninja -C /out/base kernel_qwen4_35b_attn
+python3 tune.py qwen4-attention --offline --source /src --device bmg-g21 \
+  --baseline /out/base/kernels/20.1.0/qwen4_35b_attn.bin --out /out/run
 ```
 
+For Flash-Next, use `kernel_qwen4exp_attn`, `flash-next-attention` and `qwen4exp_attn.bin`.
 For `bmg-g31`, change both device arguments and use `20.2.0` in the module path. The profiler reads
 committed files at `HEAD` or `--revision REV`. It ignores local edits. Use the same revision for the image,
 reference and sweep. The build checks the pinned compiler packages against the source Dockerfile.
@@ -73,7 +76,7 @@ points to its attempt directory. Inspect `build.log` for commands and diagnostic
 
 The command exits nonzero on setup errors, a failed production baseline or a build error. An ordinary
 schedule rejection does not fail the run. Memory sizes are bytes. A missing field is `null`.
-Flash-Next rejects incorrect launch dimensions, SIMD or SLM, missing GRF allocation, reported private
+Both kernels reject incorrect launch dimensions, SIMD or SLM, missing GRF allocation, reported private
 memory or spills, and code without DPAS. DPAS counts are static. Instruction hashes include all paths
 through the last end of thread.
 
@@ -87,7 +90,7 @@ python3 hardware.py prepare /out/run
 
 This links c0ven's `attn_test.cpp` cases and both native attention modules in each schedule's own
 build tree. The tool verifies the saved baseline source, compiler and entry ISA. The negative control
-reverses the sign of the Flash-Next output in a separate build. It leaves the reference untouched.
+reverses the sign of the selected kernel’s output in a separate build. It leaves the reference untouched.
 
 On the machine that manages exclusive device access:
 
@@ -132,19 +135,45 @@ for short prompts and prompts up to 32K tokens. It does not time communication b
 
 All workloads have equal weight by default. Pass `--weights` followed by one positive frequency per
 case in matrix order if observed frequencies are available. `--rounds` sets the number of ABBA blocks
-after warmup. `--confirm` caps the number of promising candidates to rerun in fresh processes. If none
-qualifies, the fastest alternative gets a second comparison but cannot be nominated on that result alone.
+after warmup. `--confirm` caps the aggregate shortlist. The repeat also includes the fastest qualifying
+candidate for each shape. If neither test finds a candidate, the fastest alternative gets a second
+comparison for exploration only.
 
 Each trial under `trials/` has `inputs.json`, one log and raw JSON file per schedule, and `ranking.json`.
 The same ranks and workload medians are in `ranking.csv`. A blank resource field means unknown.
 Samples use nanoseconds. Arm 0 is production. Arm 1 is the candidate. The production row compares the
 baseline with itself. Per-workload ranks use speedup against the paired baseline. Aggregate ranks and
 flags follow the [timing rules](docs/adr/0004-kernel-timing.md). The repeat trial has a `_repeat` suffix.
-A null nominee in `decision.json` means retain production. Nomination does not install a kernel.
+A null nominee in `decision.json` means retain production across the workload mix. A shape can still
+have a winner. Nomination does not install a kernel.
 
 After interruption, repeat the command with `--resume` in the same environment. The profiler repeats
 the production self-comparison and checks the device and driver before accepting saved pairs. A new
 experiment needs a new trial name. Keep timing logs private.
+
+## Reuse a search
+
+The [tuning scope](docs/adr/0007-tuning-scope.md) separates three kinds of information:
+
+| Level | Result | Use |
+| --- | --- | --- |
+| Architecture | Xe2 kernel rules | Enumerate legal schedules |
+| Chip | `chip-hints.json` | Retest the shortlisted parameters on the same compiler target |
+| GPU model and shape | `decision.json`, under `scope` and `shapes` | Read the confirmed schedule for that exact launch |
+
+For example, to plan a shorter sweep on another GPU with the same chip:
+
+```sh
+python3 tune.py qwen4-attention --plan --device bmg-g21 --hints /out/run/trials/search/chip-hints.json
+```
+
+Use the same `--hints` option with `--offline` and a fresh output directory. It excludes `--candidates`.
+A trial with no alternative has no hints file. Hints contain no timings or GPU model decisions.
+
+The GPU model key is the Level Zero device ID. The scope also records the chip, IP, driver, kernel and
+engine revision. Each shape names its starting position, active rows, recorded bucket and card count.
+A null winner means keep production for that shape. Results cover the tested schedules and environment.
+Start a new search for another model or driver. Older trials without a scope cannot supply comparisons.
 
 ## Prepare a model comparison
 
@@ -171,7 +200,9 @@ with full resource admission, never the model-free launcher.
 
 This command loads the full model. It requires explicit permission to run. Install the locked runtime
 dependencies in each prepared tree with `uv sync --locked --no-dev` in the engine image. Supply a separate
-full-model launcher. It must provide `FLASH_MODEL` as an absolute first-shard path, check device memory,
+full-model launcher. It supplies an absolute first-shard path in `QWEN4_35B_GGUF` for Qwen4 or
+`FLASH_MODEL` for Flash-Next. The worker checks the file family and requires every visible GPU to
+match the timed device ID and IP. The launcher must check device memory,
 host memory and reserved pages, hold the shared lock and supervise the complete process group for swap
 and memory pressure. It receives an argument vector starting with GNU `timeout`. The profiler, comparison
 trees and output directory must have the same absolute paths inside and outside the launcher.

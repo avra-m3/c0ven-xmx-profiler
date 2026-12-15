@@ -7,14 +7,15 @@ import time
 from pathlib import Path
 from statistics import median
 
+from profiler.kernels.attention import KERNELS
 from profiler.offline import _write
 
-_WORKERS = {"flash-next-attention": "attention_model.py"}
+_WORKERS = dict.fromkeys(KERNELS, "attention_model.py")
 _METRICS = ("prefill_tps", "ttft", "decode_tps")
 
 
 def _check(base: dict, row: dict) -> None:
-    if any(row[key] != base[key] for key in ("revision", "flags", "arena_pieces", "kv_reserved_gib", "model")):
+    if any(row[key] != base[key] for key in ("revision", "cards", "flags", "arena_pieces", "kv_reserved_gib", "model")):
         raise ValueError("inconsistent model or server configuration")
     if row["arena_pieces"] <= 0 or row["kv_reserved_gib"] <= 0 or len(row["requests"]) != 2:
         raise ValueError("incomplete model run")
@@ -58,7 +59,7 @@ def summarize(rows: list[dict]) -> list[dict]:
 def validate(root: Path, launcher: Path, out: Path, ram_max: float, rounds: int) -> None:
     """Run rounds ABBA blocks for a prepared comparison at root. Write a fresh out directory.
 
-    launcher must admit full model loads, provide FLASH_MODEL and supervise
+    launcher must admit full model loads, provide the selected model and supervise
     each worker until cleanup. ram_max caps planned ordinary RAM in GiB.
     Fail closed on any invalid result. File and process errors propagate.
     """
@@ -84,7 +85,7 @@ def validate(root: Path, launcher: Path, out: Path, ram_max: float, rounds: int)
             "-k",
             "100",
             "480",
-            "python3",
+            root / arm / ".venv/bin/python",
             "-u",
             worker,
             root,
@@ -103,5 +104,11 @@ def validate(root: Path, launcher: Path, out: Path, ram_max: float, rounds: int)
         print(folder.name, "passed", flush=True)
     _write(
         out / "summary.json",
-        {"exploratory": spec["exploratory"] or rounds < 3, "rounds": rounds, "prompts": summarize(rows)},
+        {
+            "scope": spec["scope"],
+            "cards": rows[0]["cards"],
+            "exploratory": spec["exploratory"] or rounds < 3,
+            "rounds": rounds,
+            "prompts": summarize(rows),
+        },
     )

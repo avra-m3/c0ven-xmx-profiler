@@ -10,10 +10,11 @@ from tempfile import mkdtemp
 
 from profiler import compiler, isa
 from profiler.kernels import attention_test
+from profiler.kernels.attention import KERNELS
 from profiler.offline import _digest, _write
 from profiler.spec import candidates
+from profiler.targets import target
 
-_ADAPTERS = {attention_test.KERNEL.name: attention_test}
 _CONTROL = "negative-control"
 
 
@@ -28,9 +29,15 @@ def _identity(row: dict) -> str:
 def screened(run: Path) -> Iterator[tuple[dict, dict]]:
     """Yield manifest and each screened result in plan order. Reject incomplete or inconsistent searches."""
     manifest = json.loads((run / "manifest.json").read_text())
-    adapter = _ADAPTERS[manifest["kernel"]]
+    kernel = KERNELS[manifest["kernel"]]
+    scope = target(kernel, manifest["device"])
+    if manifest.get("architecture", scope["architecture"]) != scope["architecture"] or (
+        manifest["module"],
+        manifest["entry"],
+    ) != (kernel.module, kernel.entry):
+        raise ValueError("inconsistent kernel target")
     plan = manifest["plan"]
-    if not plan or list(candidates(adapter.KERNEL, [row["parameters"] for row in plan])) != plan:
+    if not plan or list(candidates(kernel, [row["parameters"] for row in plan])) != plan:
         raise ValueError("invalid schedule plan")
     results = []
     for row in plan:
@@ -41,7 +48,7 @@ def screened(run: Path) -> Iterator[tuple[dict, dict]]:
             continue
         if result["status"] != "screened" or row["rejected"] or result["rejected"]:
             raise ValueError("incomplete offline screen")
-        if adapter.KERNEL.screen(row["parameters"], result["isa"]):
+        if kernel.screen(row["parameters"], result["isa"]):
             raise ValueError("invalid screen result")
         results.append(result)
     for result in results:
@@ -49,13 +56,12 @@ def screened(run: Path) -> Iterator[tuple[dict, dict]]:
 
 
 def _input_key(manifest: dict, row: dict, control: bool) -> str:
-    adapter = _ADAPTERS[manifest["kernel"]]
     return _identity(
         {
             "manifest": manifest,
             "row": row,
             "control": control,
-            "adapter": _hash(Path(adapter.__file__)),
+            "adapter": _hash(Path(attention_test.__file__)),
             "runner": _hash(Path(__file__)),
             "compiler": _hash(Path(compiler.__file__)),
         }
@@ -63,9 +69,8 @@ def _input_key(manifest: dict, row: dict, control: bool) -> str:
 
 
 def _artifacts(work: Path, manifest: dict) -> dict:
-    adapter = _ADAPTERS[manifest["kernel"]]
     ip = compiler.DEVICES[manifest["device"]]
-    paths = ["build/core/tests/profile_check", *[f"build/kernels/{ip}/{name}.bin" for name in adapter.MODULES]]
+    paths = ["build/core/tests/profile_check", *[f"build/kernels/{ip}/{name}.bin" for name in attention_test.MODULES]]
     return {name: _hash(work / name) for name in paths}
 
 
@@ -81,7 +86,7 @@ def _bundle(run: Path, manifest: dict, row: dict, control: bool) -> tuple[Path, 
 
 
 def _prepare(run: Path, manifest: dict, row: dict, files: dict, control: bool) -> bool:
-    adapter = _ADAPTERS[manifest["kernel"]]
+    kernel = KERNELS[manifest["kernel"]]
     folder = run / (_CONTROL if control else row["id"])
     folder.mkdir(exist_ok=True)
     try:
@@ -101,12 +106,12 @@ def _prepare(run: Path, manifest: dict, row: dict, files: dict, control: bool) -
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         if not row["baseline"]:
-            adapter.KERNEL.apply(src, row["parameters"])
-        adapter.configure(src, ip, control)
+            kernel.apply(src, row["parameters"])
+        attention_test.configure(src, ip, control, kernel)
         compiler._run(work, "cmake", *compiler._OPTIONS, "-S", src, "-B", tree, "-DENGINE_AOT_DEVICES=" + device)
         compiler._run(work, "ninja", "-C", tree, "-v", "-j3", "profile_check")
-        binary = tree / "kernels" / ip / (adapter.KERNEL.module + ".bin")
-        info = compiler.disassemble(work, binary, device, adapter.KERNEL.entry)
+        binary = tree / "kernels" / ip / (kernel.module + ".bin")
+        info = compiler.disassemble(work, binary, device, kernel.entry)
         if control:
             if info["through_eot_sha256"] == row["isa"]["through_eot_sha256"]:
                 raise ValueError("negative control has unchanged instructions")
@@ -185,7 +190,7 @@ def _check(run: Path, manifest: dict, row: dict, control: bool, launcher: Path, 
             status = "DEVICE_FAILURE"
         else:
             result.update(ip=ip, device_id=int(native[0][1]))
-            status = _ADAPTERS[manifest["kernel"]].verdict(code, output)
+            status = attention_test.verdict(code, output, KERNELS[manifest["kernel"]])
     except OSError as exc:
         result["reason"] = str(exc)
         status = "DEVICE_FAILURE"
