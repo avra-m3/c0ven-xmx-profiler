@@ -1,0 +1,21 @@
+# Local inputs, run directories and compiler products
+runs/
+scratch/
+build*/
+*.gguf
+*.bin
+*.spv
+*.asm
+*.o
+*.log
+*.jsonl
+.env
+.env.*
+.claude/settings.local.json
+.claude/worktrees/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.cache/
+.DS_Store
