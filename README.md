@@ -2,7 +2,7 @@
 
 Offline schedule search for [c0ven](https://github.com/avra-m3/c0ven) on Intel Xe2.
 The profiler builds the engine's kernels and matching host objects in private directories.
-It does not need a GPU, load a model or install a kernel.
+Enumeration and compilation need no GPU. The numerical checks need a GPU but no model files.
 
 ## Enumerate schedules
 
@@ -76,6 +76,43 @@ schedule rejection does not fail the run. Memory sizes are bytes. A missing fiel
 Flash-Next rejects incorrect launch dimensions, SIMD or SLM, missing GRF allocation, reported private
 memory or spills, and code without DPAS. DPAS counts are static. Instruction hashes include all paths
 through the last end of thread.
+
+## Check numerical correctness
+
+Use a trusted, complete offline run. In the engine build image:
+
+```sh
+python3 hardware.py prepare /out/run
+```
+
+This links c0ven's `attn_test.cpp` cases and both native attention modules in each schedule's own
+build tree. The tool verifies the saved baseline source, compiler and entry ISA. The negative control
+reverses the sign of the Flash-Next output in a separate build. It leaves the reference untouched.
+
+On the machine that manages exclusive device access:
+
+```sh
+python3 hardware.py check /out/run --launcher /path/to/launcher
+```
+
+Both commands accept `--baseline-only` for production and the control. Keep absolute paths the same
+at build and execution. The launcher receives an argument vector starting with GNU `timeout`. It must
+acquire the shared GPU lock, apply local resource guards, run the arguments without shell interpolation
+in the engine environment and return the process status and output. Use a model-free admission policy
+for this command. It needs no model files. The default `--timeout 300` counts seconds after admission.
+
+Each schedule has a `prepared.json` build record and a `correctness.json` result with the log location.
+The control has its own directory, `negative-control/`. Intact builds are reusable. Checks run anew and
+stop on an unexpected result.
+
+| Result | Meaning |
+| --- | --- |
+| `PASS` | All reference cases passed on the requested native target |
+| `NUMERICAL_FAILURE` | Tolerance or output guard failed. Expected only for the control |
+| `BUILD_FAILURE` | Compilation, link or module verification failed |
+| `DEVICE_FAILURE` | Wrong device, launcher error, incomplete test output or other execution error |
+| `TIMEOUT` | The command timed out or was killed |
+| `SKIPPED` | No completed check, including test exit 77 |
 
 ## Documentation
 

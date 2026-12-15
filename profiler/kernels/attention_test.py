@@ -1,0 +1,50 @@
+"""Bind the production attention reference to a native module and an isolated negative control."""
+
+from pathlib import Path
+
+from profiler.kernels.flash_next_attention import SPEC, _change
+
+KERNEL = SPEC
+MODULES = (SPEC.module, "qwen4_35b_attn")
+CASES = 12
+
+
+def configure(src: Path, ip: str, control: bool) -> None:
+    """Add a private check target in src for native IP ip. Fail on source drift.
+
+    control reverses the sign of the kernel output. The reference is unchanged.
+    """
+    if control:
+        kernel = src / "kernels/models/qwen4exp/prompt_attn.cl"
+        kernel.write_text(_change(kernel.read_text(), "convert_half(ov[m] /", "convert_half(-ov[m] /"))
+    tests = src / "core/tests"
+    original = (tests / "attn_test.cpp").read_text()
+    guard = f"""
+  ze::Library lib(rt);
+  if (rt.cards()[0].ip() != "{ip}" || lib.spirv(0)) {{
+    std::fprintf(stderr, "wrong target or non-native module\\n");
+    return 2;
+  }}
+  std::printf("NATIVE %s %u\\n", rt.cards()[0].ip().c_str(), rt.cards()[0].device_id);
+  std::fflush(stdout);"""
+    (tests / "profile_check.cpp").write_text(_change(original, "  ze::Library lib(rt);", guard))
+    with (tests / "CMakeLists.txt").open("a") as f:
+        f.write("""
+add_executable(profile_check EXCLUDE_FROM_ALL profile_check.cpp ../ze/ze.cpp)
+target_link_libraries(profile_check PRIVATE engine_core_build engine_ggml engine_warnings)
+add_dependencies(profile_check kernel_qwen4exp_attn kernel_qwen4_35b_attn)
+""")
+
+
+def verdict(code: int, output: str) -> str:
+    """Interpret a native test exit and combined diagnostic text. Require every case."""
+    lines = output.splitlines()
+    cases = [s for s in lines if s.startswith("p_attn_xmx, ") and ": max error " in s]
+    if code == 1 and (
+        "wrote past attention output" in output
+        or ("case(s) over tolerance" in output and any(s.endswith(" FAIL") for s in cases))
+    ):
+        return "NUMERICAL_FAILURE"
+    if code == 0 and "PASS" in lines and len(cases) == CASES and all(s.endswith(" ok") for s in cases):
+        return "PASS"
+    return "DEVICE_FAILURE"
