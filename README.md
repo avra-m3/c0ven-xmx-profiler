@@ -190,6 +190,37 @@ After interruption, repeat the command with `--resume` in the same environment. 
 the production self-comparison and checks the device and driver before accepting saved pairs. A new
 experiment needs a new trial name. Keep timing logs private.
 
+## Measure performance limits
+
+Build from a screened run in the engine image. After the numerical checks, measure under the same
+exclusive, model-free launcher as the timing trial. Keep the physical device and power settings fixed.
+Analyze the first trial after its ranking is available.
+
+```sh
+python3 calibrate.py build /out/run
+python3 calibrate.py measure /out/run --launcher /path/to/launcher
+python3 calibrate.py analyze /out/run --trial search
+```
+
+The [probes](profiler/kernels/calibration.cpp) measure FP16, BF16 and TF32 matrix operations and a
+streaming copy. The copy uses two 128 MiB device buffers and two 128 MiB host vectors. Count both
+reads and writes. Allow for runtime overhead as well. The build needs no card. Measurement checks
+the output and writes `calibration.json` with private log and build fingerprints. The default is nine
+recorded ABBA blocks per probe. Use `--rounds` for 3 to 100 blocks or `--timeout` for seconds after
+admission. Rebuilding or rerunning the checks invalidates the old calibration.
+
+`trials/<trial>/roofline.json` gives the rate in FLOPs/ns or bytes/ns and the median GPU duration
+for each schedule and shape. [Work estimates](profiler/kernels/work.py) count two FLOPs per useful
+multiply-add and one transfer per logical tensor element. They omit cache effects, scalar operations,
+metadata and extra work on padding. For sparse attention the estimated KV footprint uses the smaller
+of the sequence length and the total selected positions.
+
+Divide the estimated work by each measured rate. The larger time sets `model_limit`: `compute` or
+`memory`. Each fraction divides one estimated time by the measured kernel duration. A fraction above
+one gives `above_reference`. A kernel well below both rates may warrant inspection of the ISA or
+a hardware trace. These are [empirical comparisons](docs/adr/0009-reference-rates.md), not hardware
+counter readings or a proof of optimality.
+
 ## Reuse a search
 
 The [tuning scope](docs/adr/0007-tuning-scope.md) separates three kinds of information:
@@ -229,7 +260,7 @@ It leaves the nomination empty. The new directory contains production in `A/`, t
 `candidate.patch` and `comparison.json`. The manifest records the two kernel results and the intended
 ABBA order. Keep these files private.
 
-Run `build` on fresh trees in the engine image. It builds both native engines and checks the attention
+Run `build` on fresh trees in the engine image. It builds both native engines and checks the selected
 modules against their screens. It neither installs Python dependencies nor starts a server.
 A verified build is not a model result. Model validation needs the engine's
 [checking procedure](https://github.com/avra-m3/c0ven/blob/main/docs/TESTING.md#checking-a-change)
@@ -278,5 +309,5 @@ with Ruff 0.17.0.
 Create a module named `profiler/kernels/<family>_family.py` with an iterable named `ADAPTERS`.
 Each [adapter](profiler/adapter.py) pairs one [kernel](profiler/spec.py) with the native modules,
 check and benchmark it needs. See [attention](profiler/kernels/attention_family.py) for an example.
-Include all fixture and generator files in `sources`. A family without a served worker stops at the
+Include all fixture and generator files in `sources`. Supply `estimate` for roofline reports. A family without a served worker stops at the
 built comparison. Only trusted in-tree modules load. See [ADR-0008](docs/adr/0008-kernel-families.md).
