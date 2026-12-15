@@ -2,20 +2,19 @@
 
 from pathlib import Path
 
-from profiler.kernels.flash_next_attention import SPEC, _change
+from profiler.kernels.attention import FLASH, QWEN4, Attention, _change
 
-KERNEL = SPEC
-MODULES = (SPEC.module, "qwen4_35b_attn")
+MODULES = (FLASH.module, QWEN4.module)
 CASES = 12
 
 
-def configure(src: Path, ip: str, control: bool) -> None:
+def configure(src: Path, ip: str, control: bool, spec: Attention) -> None:
     """Add a private check target in src for native IP ip. Fail on source drift.
 
-    control reverses the sign of the kernel output. The reference is unchanged.
+    control reverses the sign of the selected spec's output. The reference is unchanged.
     """
     if control:
-        kernel = src / "kernels/models/qwen4exp/prompt_attn.cl"
+        kernel = src / "kernels/models" / spec.model / "prompt_attn.cl"
         kernel.write_text(_change(kernel.read_text(), "convert_half(ov[m] /", "convert_half(-ov[m] /"))
     tests = src / "core/tests"
     original = (tests / "attn_test.cpp").read_text()
@@ -36,10 +35,16 @@ add_dependencies(profile_check kernel_qwen4exp_attn kernel_qwen4_35b_attn)
 """)
 
 
-def verdict(code: int, output: str) -> str:
-    """Interpret a native test exit and combined diagnostic text. Require every case."""
+def verdict(code: int, output: str, spec: Attention = FLASH) -> str:
+    """Classify a native test exit and log for spec. Require all cases and both Qwen4 head partitions."""
     lines = output.splitlines()
     cases = [s for s in lines if s.startswith("p_attn_xmx, ") and ": max error " in s]
+    if spec == QWEN4:
+        selected = [s for s in cases if s.startswith(("p_attn_xmx, 8 query heads,", "p_attn_xmx, 16 query heads,"))]
+        if len(selected) != 3 or sum(s.startswith("p_attn_xmx, 16 ") for s in selected) != 1:
+            return "DEVICE_FAILURE"
+        if code == 1 and not any(s.endswith(" FAIL") for s in selected):
+            return "DEVICE_FAILURE"
     if code == 1 and (
         "wrote past attention output" in output
         or ("case(s) over tolerance" in output and any(s.endswith(" FAIL") for s in cases))

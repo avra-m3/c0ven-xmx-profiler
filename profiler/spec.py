@@ -14,12 +14,14 @@ Schedule = dict[str, int]
 class Kernel:
     """One native module stem and entry, with host object targets relative to the build.
 
-    Each axis lists legal integers. The baseline must reproduce the original bytes.
+    architecture limits the kernel to a GPU family. Each axis lists legal integers.
+    The baseline must reproduce the original bytes.
     constraints returns reasons to reject a schedule. apply edits only the private
     tree and raises ValueError on source drift. screen checks the ISA report and
     returns rejection reasons. Neither check changes its inputs.
     """
 
+    architecture: str
     name: str
     module: str
     entry: str

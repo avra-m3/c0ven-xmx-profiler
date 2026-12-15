@@ -1,4 +1,4 @@
-// Flash-Next single-card dispatch with one or two cards' head partitioning.
+// Prompt attention single-card dispatch with one or two cards' head partitioning.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -8,8 +8,8 @@
 
 #include "dispatch.h"
 #include "ggml.h"
-#include "models/qwen4exp/kernel_sizes.h"
-#include "models/qwen4exp/layout.h"
+#include "models/@MODEL@/kernel_sizes.h"
+#include "models/@MODEL@/layout.h"
 #include "step.h"
 #include "ze/library.h"
 

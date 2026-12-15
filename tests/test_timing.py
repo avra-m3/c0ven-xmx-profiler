@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from profiler import report as exports
 from profiler import timing
-from profiler.ranking import nominate, rank
+from profiler.ranking import by_shape, confirmations, nominate, rank
 from profiler.timing import _parse
 
 
@@ -51,6 +51,30 @@ class Ranking(unittest.TestCase):
         self.assertEqual(nominate(result, rank([self.base, self.good], self.weights)), "fast")
         uncertain = rank([self.base, report("fast", [(100, 99.5), (200, 200)])], self.weights)
         self.assertIsNone(nominate(result, uncertain))
+
+    def test_shape_winner_is_not_a_global_nominee(self):
+        short = report("short", [(100, 80), (200, 230)])
+        long = report("long", [(100, 120), (200, 150)])
+        shapes = [{"rows": 63, "bucket": 64, "weight": 1}, {"rows": 64, "bucket": 64, "weight": 2}]
+        first = rank([self.base, short, long], shapes)
+        self.assertEqual(confirmations(first, "base", 1), ["short", "long"])
+        self.assertIsNone(nominate(first, first))
+        self.assertEqual([r["winner"] for r in by_shape(first, first, "base", shapes)], ["short", "long"])
+        repeat = rank([self.base, short, report("long", [(100, 120), (200, 199)])], shapes)
+        winners = by_shape(first, repeat, "base", shapes)
+        self.assertEqual(winners[0]["shape"], {"rows": 63, "bucket": 64})
+        self.assertEqual([r["winner"] for r in winners], ["short", None])
+        self.assertIsNone(winners[1]["parameters"])
+
+    def test_unconfirmed_shape_retains_production(self):
+        rows = rank([self.base, self.good], self.weights)
+        self.assertEqual(confirmations(rows, "base", 1), ["fast"])
+        self.assertFalse(any(r["winner"] for r in by_shape(rows, [], "base", self.weights)))
+        for sample in self.good["samples"]:
+            if sample["case"] == 0 and sample["round"] < 2:
+                sample["gpu_ns"] *= 1.5
+        repeat = rank([self.base, self.good], self.weights)
+        self.assertEqual([r["winner"] for r in by_shape(rows, repeat, "base", self.weights)], [None, "fast"])
 
     def test_csv_includes_each_pair(self):
         with TemporaryDirectory() as tmp:
@@ -147,3 +171,5 @@ class Resumption(unittest.TestCase):
         self.assertEqual(launch.call_count, 3)
         with self.assertRaisesRegex(ValueError, "inputs changed"):
             timing.measure(root, exe, 30, 4, "test", resume=True)
+        with self.assertRaisesRegex(ValueError, "inputs changed"):
+            timing.measure(root, exe, 30, 3, "test", resume=True, weights=[2] * len(timing.attention_timing.WORKLOADS))

@@ -15,6 +15,7 @@ engine:   reserved huge pages   8.00GiB / arena_5.00GiB,kv_1.00GiB,ckpt_0.00GiB 
 def leg(arm):
     return {
         "arm": arm,
+        "cards": 2,
         "revision": "rev",
         "flags": [],
         "model": "example",

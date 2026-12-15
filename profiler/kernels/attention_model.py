@@ -13,6 +13,11 @@ import sys
 import time
 from pathlib import Path
 
+_MODELS = {
+    "flash-next-attention": ("qwen4exp", "qwen4exp_attn", "FLASH_MODEL"),
+    "qwen4-attention": ("qwen4", "qwen4_35b_attn", "QWEN4_35B_GGUF"),
+}
+
 
 def _request(row: dict) -> dict:
     prompts = re.findall(r"<\|im_start\|>user\n(.*?)<\|im_end\|>", row["text"], re.DOTALL)
@@ -53,17 +58,25 @@ def _main() -> None:
     out.mkdir()
     spec = json.loads((root / "comparison.json").read_text())
     info = json.loads((root / ("build-" + args.arm) / "verified.json").read_text())
-    if spec["kernel"] != "flash-next-attention" or os.getenv("ENGINE_KERNEL_TARGET") == "spirv":
-        raise ValueError("expected native Flash-Next attention")
-    binaries = list((tree / "build/kernels").glob("*/qwen4exp_attn.bin"))
+    family, module, variable = _MODELS[spec["kernel"]]
+    if os.getenv("ENGINE_KERNEL_TARGET") == "spirv":
+        raise ValueError("expected native attention")
+    binaries = list((tree / "build/kernels").glob(f"*/{module}.bin"))
     if len(binaries) != 1 or hashlib.sha256(binaries[0].read_bytes()).hexdigest() != info["binary_sha256"]:
         raise ValueError("native module missing or changed")
     if info["through_eot_sha256"] != spec[args.arm]["isa"]["through_eot_sha256"]:
         raise ValueError("module does not match the compared entry")
-    model = Path(os.environ["FLASH_MODEL"])
+    model = Path(os.environ[variable])
     if not model.is_absolute() or not model.is_file():
-        raise ValueError("launcher must provide an absolute FLASH_MODEL file")
+        raise ValueError(f"launcher must provide an absolute {variable} file")
     sys.path.insert(0, str(tree))
+    os.environ["ENGINE_LIBRARY"] = str(tree / "build/core/libengine.so")
+    if importlib.import_module("engine.models.select").file_family(model) != family:
+        raise ValueError("model family differs from the timed kernel")
+    gpu = spec["scope"]["gpu"]
+    cards = importlib.import_module("engine.api.native").cards()
+    if not cards or any(card.ip != gpu["ip"] or card.device_id != gpu["device_id"] for card in cards):
+        raise ValueError("served GPU differs from the timed model")
     check = importlib.import_module("tools.check")
     names = ("doc-4k-qa", "doc-32k")
     rows = {r["id"]: r for r in map(json.loads, (tree / "reference/prompts.jsonl").read_text().splitlines())}
@@ -86,7 +99,7 @@ def _main() -> None:
         "-m",
         "frontend",
         "--model",
-        os.environ["FLASH_MODEL"],
+        str(model),
         "--host",
         "127.0.0.1",
         "--port",
@@ -94,12 +107,13 @@ def _main() -> None:
         *flags,
     ]
     log = out / "server.log"
-    env = os.environ | {"ENGINE_LIBRARY": str(tree / "build/core/libengine.so"), "ENGINE_CACHE_DIR": str(out / "cache")}
+    env = os.environ | {"ENGINE_CACHE_DIR": str(out / "cache")}
     (out / "cache").mkdir()
     run = check.Run(1, args.arm, "paired", names)
     client = check.Client(port, run, lambda _: None)
     result = {
         "arm": args.arm,
+        "cards": len(cards),
         "model": hashlib.sha256(f"{model}:{model.stat().st_size}:{model.stat().st_mtime_ns}".encode()).hexdigest(),
         "revision": spec["revision"],
         "flags": flags,

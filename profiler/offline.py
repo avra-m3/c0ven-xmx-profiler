@@ -9,6 +9,7 @@ from tempfile import mkdtemp
 
 from profiler import compiler, isa
 from profiler.spec import Kernel
+from profiler.targets import target
 
 
 def _digest(files: dict[str, bytes]) -> str:
@@ -99,6 +100,7 @@ def run(
         raise ValueError("output must be outside the source checkout")
     if not plan or not plan[0]["baseline"] or plan[0]["rejected"]:
         raise ValueError("first candidate must be a valid production baseline")
+    scope = target(kernel, device)
     commit, files = compiler.snapshot(source, revision)
     package = Path(__file__).resolve().parent
     code = {str(p.relative_to(package)): p.read_bytes() for p in package.rglob("*.py")}
@@ -108,6 +110,7 @@ def run(
         "revision": commit,
         "source_sha256": _digest(files),
         "profiler_sha256": _digest(code),
+        "architecture": scope["architecture"],
         "kernel": kernel.name,
         "entry": kernel.entry,
         "module": kernel.module,

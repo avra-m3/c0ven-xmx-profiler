@@ -8,9 +8,8 @@ from tempfile import mkdtemp
 from profiler import compiler
 from profiler.correctness import _bundle, _hash, _identity, execute, screened, verified
 from profiler.kernels import attention_timing
+from profiler.kernels.attention import KERNELS
 from profiler.offline import _digest, _write
-
-_ADAPTERS = {attention_timing.KERNEL.name: attention_timing}
 
 
 def _baseline(run: Path) -> tuple[dict, dict, Path]:
@@ -33,7 +32,7 @@ def _inputs(run: Path, manifest: dict, row: dict) -> dict[str, bytes]:
     files = {str(p.relative_to(src)): p.read_bytes() for p in src.rglob("*") if p.is_file()}
     if _digest(files) != manifest["source_sha256"]:
         raise ValueError("baseline source drift")
-    files["core/tests/profile_bench.cpp"] = _ADAPTERS[manifest["kernel"]].source(src).encode()
+    files["core/tests/profile_bench.cpp"] = attention_timing.source(src, KERNELS[manifest["kernel"]]).encode()
     files["core/tests/dispatch.h"] = Path(__file__).with_name("dispatch.h").read_bytes()
     files["core/tests/CMakeLists.txt"] += b"""
 add_executable(profile_bench EXCLUDE_FROM_ALL profile_bench.cpp ../ze/ze.cpp)
@@ -88,6 +87,16 @@ def _parse(text: str, proof: dict, count: int, rounds: int) -> tuple[dict, list[
     return {"ip": ip, "device_id": int(device), "driver": driver, "timer_hz": int(hz)}, samples
 
 
+def workloads_for(weights: list[float] | None) -> list[dict]:
+    """Bind positive finite frequencies to the timing matrix, or use unit weights for None. Reject bad lists."""
+    workloads = attention_timing.WORKLOADS
+    if weights is not None:
+        if len(weights) != len(workloads) or any(not math.isfinite(w) or w <= 0 for w in weights):
+            raise ValueError(f"expected {len(workloads)} positive finite weights")
+        workloads = [{**case, "weight": w} for case, w in zip(workloads, weights, strict=True)]
+    return workloads
+
+
 def measure(
     run: Path,
     launcher: Path,
@@ -96,22 +105,24 @@ def measure(
     trial: str,
     selected: set[str] | None = None,
     resume: bool = False,
+    weights: list[float] | None = None,
 ) -> list[dict]:
     """Measure verified schedules in run, optionally restricted to selected IDs plus production.
 
     trial names a fresh directory unless resume requests matching completed pairs.
     Run rounds ABBA blocks per case with timeout seconds under launcher.
+    weights are the positive ranking frequencies in workload order, default one per case.
     Return raw reports. Invalid evidence or output raises
     ValueError. File and launcher errors propagate. A failed run retains its log.
     """
     manifest, base, base_work = _baseline(run)
-    adapter = _ADAPTERS[manifest["kernel"]]
     spec = json.loads((run / "timing.json").read_text())
     exe = Path(spec["exe"])
     if spec["inputs"] != _digest(_inputs(run, manifest, base)) or _hash(exe) != spec["sha256"]:
         raise ValueError("timing driver changed; rebuild")
     if not trial.isidentifier() or not 3 <= rounds <= 100:
         raise ValueError("use an identifier for the trial and 3 to 100 rounds")
+    workloads = workloads_for(weights)
     folder = run / "trials" / trial
     folder.mkdir(parents=True, exist_ok=resume)
     _, base_proof = verified(run, manifest, base)
@@ -120,11 +131,11 @@ def measure(
         "manifest": _identity(manifest),
         "timing": spec,
         "rounds": rounds,
-        "workloads": adapter.WORKLOADS,
+        "workloads": workloads,
         "baseline": base_proof,
         "selection": sorted(selected) if selected is not None else None,
         "runner": _hash(Path(__file__)),
-        "adapter": _hash(Path(adapter.__file__)),
+        "adapter": _hash(Path(attention_timing.__file__)),
         "launcher": _hash(launcher),
     }
     inputs = folder / "inputs.json"
@@ -144,7 +155,7 @@ def measure(
             str(exe),
             str(base_work / "build/kernels"),
             str(work / "build/kernels"),
-            *adapter.arguments(row["parameters"], rounds),
+            *attention_timing.arguments(row["parameters"], rounds),
         ]
         log = folder / (row["id"] + ".log")
         checkpoint = folder / (row["id"] + ".json")
@@ -158,7 +169,7 @@ def measure(
             code, output = execute(launcher, args, timeout, log)
             if code:
                 raise ValueError(f"benchmark exited {code}, see {log}")
-        device, samples = _parse(output, proof, len(adapter.WORKLOADS), rounds)
+        device, samples = _parse(output, proof, len(attention_timing.WORKLOADS), rounds)
         if reports and reports[0]["device"] != device:
             raise ValueError("device environment changed during trial")
         report = {

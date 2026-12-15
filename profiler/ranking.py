@@ -87,3 +87,46 @@ def nominate(first: list[dict], repeat: list[dict]) -> str | None:
     """Return the fastest independently confirmed unflagged ID or None to retain production."""
     initial = {r["id"] for r in first if r["promising"]}
     return next((r["id"] for r in repeat if r["id"] in initial and r["promising"]), None)
+
+
+def _leaders(rows: list[dict], production: str, index: int) -> list[dict]:
+    def qualifies(case: dict) -> bool:
+        return not case["unstable"] and case["speedup"] > 1 + case["noise"]
+
+    return sorted(
+        (r for r in rows if r["id"] != production and qualifies(r["cases"][index])),
+        key=lambda r: r["cases"][index]["rank"],
+    )
+
+
+def confirmations(rows: list[dict], production: str, limit: int) -> list[str]:
+    """Select up to limit aggregate contenders, plus the best qualifying alternative per shape.
+
+    rows are first-trial ranks. Return unique IDs. If none qualifies, repeat one alternative for exploration.
+    """
+    ids = [r["id"] for r in rows if r["promising"]][:limit]
+    for index in range(len(rows[0]["cases"])):
+        leaders = _leaders(rows, production, index)
+        if leaders and leaders[0]["id"] not in ids:
+            ids.append(leaders[0]["id"])
+    return ids or [r["id"] for r in rows if r["id"] != production][:1]
+
+
+def by_shape(first: list[dict], repeat: list[dict], production: str, workloads: list[dict]) -> list[dict]:
+    """Return exact shapes with confirmed IDs and parameters or null for production.
+
+    Both ranks must come from the same GPU model, driver, kernel and ordered workloads.
+    A regression on a different shape does not disqualify a local result.
+    """
+    results = []
+    for i, workload in enumerate(workloads):
+        eligible = {r["id"] for r in _leaders(first, production, i)}
+        winner = next((r for r in _leaders(repeat, production, i) if r["id"] in eligible), None)
+        results.append(
+            {
+                "shape": {k: v for k, v in workload.items() if k != "weight"},
+                "winner": winner["id"] if winner else None,
+                "parameters": winner["parameters"] if winner else None,
+            }
+        )
+    return results

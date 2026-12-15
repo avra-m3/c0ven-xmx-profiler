@@ -10,8 +10,9 @@ from pathlib import Path
 
 from profiler import compiler, isa, ranking
 from profiler.correctness import _identity, screened
+from profiler.kernels.attention import KERNELS
 from profiler.offline import _digest, _write
-from profiler.timing import _ADAPTERS
+from profiler.targets import measured_scope
 
 
 def _read(path: Path) -> dict:
@@ -23,17 +24,24 @@ def _trial(run: Path, folder: Path, manifest: dict, rows: list[dict]) -> tuple[l
     summary = _read(folder / "ranking.json")
     if context["manifest"] != _identity(manifest):
         raise ValueError("trial belongs to a different search")
+    if context["workloads"] != summary["workloads"]:
+        raise ValueError("ranking shapes differ from timed workloads")
     reports = []
     for row in rows:
         report = _read(folder / (row["id"] + ".json"))
         proof = _read(run / row["id"] / "correctness.json")
         if any(report[k] != row[k] for k in ("id", "parameters", "isa")) or report["proof"] != proof:
             raise ValueError("trial no longer matches its checked build")
+        if any(report["device"][k] != proof[k] for k in ("ip", "device_id")):
+            raise ValueError("timing GPU differs from numerical check")
         if len(report["samples"]) != context["rounds"] * 4 * len(summary["workloads"]):
             raise ValueError("incomplete trial")
         reports.append(report)
     result = ranking.rank(reports, summary["workloads"])
-    return result, {"device": reports[0]["device"], "workloads": summary["workloads"], "timing": context["timing"]}
+    scope = measured_scope(KERNELS[manifest["kernel"]], manifest, reports[0]["device"])
+    if summary["scope"] != scope:
+        raise ValueError("ranking scope differs from measured device")
+    return result, {"scope": scope, "workloads": summary["workloads"], "timing": context["timing"]}
 
 
 def _selection(run: Path, trial: str, exploratory: bool) -> tuple[dict, dict, dict, dict]:
@@ -49,7 +57,12 @@ def _selection(run: Path, trial: str, exploratory: bool) -> tuple[dict, dict, di
         raise ValueError("no independent comparison")
     repeat, second = _trial(run, folder.with_name(trial + "_repeat"), manifest, subset)
     nominee = ranking.nominate(first, repeat)
-    if context != second or decision["nominee"] != nominee or decision["production"] != rows[0]["id"]:
+    if (
+        context != second
+        or decision["scope"] != context["scope"]
+        or decision["nominee"] != nominee
+        or decision["production"] != rows[0]["id"]
+    ):
         raise ValueError("inconsistent confirmation")
     if nominee is None and not exploratory:
         raise ValueError("retain production; use --exploratory only for a non-promotable comparison")
@@ -57,6 +70,7 @@ def _selection(run: Path, trial: str, exploratory: bool) -> tuple[dict, dict, di
     candidate = next(r for r in subset if r["id"] == choice)
     evidence = {
         "trial": trial,
+        "scope": context["scope"],
         "nominee": nominee,
         "exploratory": nominee is None,
         "workloads": context["workloads"],
@@ -79,7 +93,7 @@ def prepare(run: Path, source: Path, out: Path, trial: str, exploratory: bool = 
     if out.is_relative_to(source):
         raise ValueError("comparison must be outside the source checkout")
     manifest, base, other, evidence = _selection(run, trial, exploratory)
-    kernel = _ADAPTERS[manifest["kernel"]].KERNEL
+    kernel = KERNELS[manifest["kernel"]]
     revision, files = compiler.snapshot(source, manifest["revision"])
     if _digest(files) != manifest["source_sha256"]:
         raise ValueError("source fingerprint mismatch")
@@ -151,7 +165,7 @@ def build(out: Path, jobs: int) -> None:
     """
     spec = _read(out / "comparison.json")
     device = spec["device"]
-    kernel = _ADAPTERS[spec["kernel"]].KERNEL
+    kernel = KERNELS[spec["kernel"]]
     if jobs < 1 or not re.fullmatch(r"[0-9a-f]{40}", spec["revision"]):
         raise ValueError("invalid job count or revision")
     for arm in ("A", "B"):

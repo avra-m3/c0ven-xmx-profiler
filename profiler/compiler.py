@@ -9,8 +9,9 @@ from pathlib import Path
 
 from profiler.isa import inspect
 from profiler.spec import Kernel
+from profiler.targets import TARGETS
 
-DEVICES = {"bmg-g21": "20.1.0", "bmg-g31": "20.2.0"}
+DEVICES = {chip: ip for chip, (_, ip) in TARGETS.items()}
 _INPUTS = ("Dockerfile", "VERSION", "CMakeLists.txt", "cmake", "core", "include", "shared", "tools", "kernels")
 _ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
 _OPTIONS = ("-GNinja", "-DENGINE_WERROR=ON", "-DCMAKE_BUILD_TYPE=Release", "-DENGINE_CPU_LEVELS=x64")
