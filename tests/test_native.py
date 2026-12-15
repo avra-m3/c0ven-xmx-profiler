@@ -49,3 +49,18 @@ class Native(unittest.TestCase):
         self.assertFalse(screen({}, info))
         for k, v in (("simd_size", 8), ("dpas_sites", 0), ("grf_count", None), ("private_size", 4), ("spill_size", 8)):
             self.assertTrue(screen({}, {**info, k: v}))
+
+    def test_dense_precision_is_local_to_default_tile(self):
+        for kind, guard in (("bf16", "&& defined(BF16)"), ("f16", "&& !defined(BF16)")):
+            a = ADAPTERS["gemm-" + kind]
+            with TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                file = root / "kernels/gemm.cl"
+                file.parent.mkdir()
+                file.write_text("  for (uint k = 0; k < K; k += 16) { compute(); }")
+                a.kernel.apply(root, {"unroll": 4})
+                self.assertIn(guard, file.read_text())
+                self.assertIn("TM == 8", file.read_text())
+                self.assertEqual(file.read_text().count("if (!(k < K)) break;"), 3)
+                self.assertIn('"gemm_' + kind + '"', a.source(root))
+                self.assertEqual(a.arguments({"unroll": 4}, 7), ["7"])

@@ -40,6 +40,11 @@ served worker.
 | --- | --- | --- |
 | `moe-gate-up-q4-k-runs`, `moe-down-q4-k-runs` | `qgemm_q4_k` | Cached fused gate/up or down |
 | `moe-gate-up-q4-k-file`, `moe-down-q4-k-file` | `qgemm_q4_k_file` | File-layout fused gate/up or down |
+| `gemm-f16`, `gemm-bf16` | `gemm_f16`, `gemm_bf16` | Dense products with float output |
+
+[Dense shapes](profiler/kernels/dense_family.py) include partial tiles and banded traversal.
+The reference takes a double-precision dot product of the rounded inputs. The change applies to the
+K loop of the default tile for the selected precision. The control negates the result.
 
 [Expert shapes](profiler/kernels/expert_family.py) cover partial, full and mixed assignment tiles for
 a single expert. The reference multiplies ggml-dequantised Q4_K weights in double precision and
