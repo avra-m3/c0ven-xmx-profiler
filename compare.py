@@ -1,10 +1,10 @@
-"""Prepare two engine trees for human review. No device access or model execution."""
+"""Prepare and build two engines, or explicitly validate them under full model admission."""
 
 import argparse
 from pathlib import Path
 from subprocess import CalledProcessError
 
-from profiler import comparison
+from profiler import comparison, validation
 
 
 def _main() -> int:
@@ -19,12 +19,22 @@ def _main() -> int:
     build = subs.add_parser("build")
     build.add_argument("out", type=Path)
     build.add_argument("--jobs", type=int, default=4)
+    validate = subs.add_parser("validate", help="load models under the full-model launcher")
+    validate.add_argument("comparison", type=Path)
+    validate.add_argument("--model-launcher", type=Path, required=True)
+    validate.add_argument("--out", type=Path, required=True)
+    validate.add_argument("--ram-max", type=float, required=True, help="planned ordinary host memory in GiB")
+    validate.add_argument("--rounds", type=int, default=1)
     args = parser.parse_args()
     try:
         if args.action == "prepare":
             comparison.prepare(args.run, args.source, args.out, args.trial, args.exploratory)
-        else:
+        elif args.action == "build":
             comparison.build(args.out.resolve(), args.jobs)
+        else:
+            validation.validate(
+                args.comparison.resolve(), args.model_launcher.resolve(), args.out.resolve(), args.ram_max, args.rounds
+            )
     except (ValueError, KeyError, OSError, CalledProcessError) as exc:
         parser.error(str(exc))
     return 0

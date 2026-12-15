@@ -167,6 +167,34 @@ A verified build is not a model result. Model validation needs the engine's
 [checking procedure](https://github.com/avra-m3/c0ven/blob/main/docs/TESTING.md#checking-a-change)
 with full resource admission, never the model-free launcher.
 
+## Validate a served comparison
+
+This command loads the full model. It requires explicit permission to run. Install the locked runtime
+dependencies in each prepared tree with `uv sync --locked --no-dev` in the engine image. Supply a separate
+full-model launcher. It must provide `FLASH_MODEL` as an absolute first-shard path, check device memory,
+host memory and reserved pages, hold the shared lock and supervise the complete process group for swap
+and memory pressure. It receives an argument vector starting with GNU `timeout`. The profiler, comparison
+trees and output directory must have the same absolute paths inside and outside the launcher.
+
+```sh
+python3 compare.py validate /out/comparison --model-launcher /path/to/model-launcher \
+  --ram-max "$ORDINARY_RAM_GIB" --out /out/served
+```
+
+`--ram-max` limits the engine's plan for ordinary host RAM in GiB. It is not a process memory limit or a
+substitute for the launcher's checks. The engine requests reserved pages for its expert arena and streamed
+KV. The worker checks their actual backing. The n-gram table stays file-backed.
+
+Each round starts fresh servers in ABBA order with one slot, a 40,960-token context, deterministic
+execution and no checkpoints. After warmup, each server answers `doc-4k-qa` and `doc-32k` greedily.
+The client checks output hashes, finish reasons and token counts against the first production run.
+A failure stops the comparison. `--rounds` defaults to one. A single round is exploratory.
+
+The private `summary.json` records the median and range across each arm for prefill tokens per second,
+time to first token in seconds and decode tokens per second. Change is the candidate median divided by
+production's, minus one. Each leg retains its own server log and memory diagnostics. This comparison
+does not replace the engine's release checks.
+
 ## Documentation
 
 - [Architecture decisions](docs/adr/README.md): project boundaries, layout and screening rules.
