@@ -9,9 +9,8 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 from profiler import compiler, isa
-from profiler.kernels import attention_test
-from profiler.kernels.attention import KERNELS
 from profiler.offline import _digest, _write
+from profiler.registry import ADAPTERS, KERNELS
 from profiler.spec import candidates
 from profiler.targets import target
 
@@ -61,7 +60,7 @@ def _input_key(manifest: dict, row: dict, control: bool) -> str:
             "manifest": manifest,
             "row": row,
             "control": control,
-            "adapter": _hash(Path(attention_test.__file__)),
+            "adapter": ADAPTERS[manifest["kernel"]].fingerprint(),
             "runner": _hash(Path(__file__)),
             "compiler": _hash(Path(compiler.__file__)),
         }
@@ -70,7 +69,10 @@ def _input_key(manifest: dict, row: dict, control: bool) -> str:
 
 def _artifacts(work: Path, manifest: dict) -> dict:
     ip = compiler.DEVICES[manifest["device"]]
-    paths = ["build/core/tests/profile_check", *[f"build/kernels/{ip}/{name}.bin" for name in attention_test.MODULES]]
+    paths = [
+        "build/core/tests/profile_check",
+        *[f"build/kernels/{ip}/{name}.bin" for name in ADAPTERS[manifest["kernel"]].modules],
+    ]
     return {name: _hash(work / name) for name in paths}
 
 
@@ -107,7 +109,7 @@ def _prepare(run: Path, manifest: dict, row: dict, files: dict, control: bool) -
             path.write_bytes(data)
         if not row["baseline"]:
             kernel.apply(src, row["parameters"])
-        attention_test.configure(src, ip, control, kernel)
+        ADAPTERS[kernel.name].configure(src, ip, control)
         compiler._run(work, "cmake", *compiler._OPTIONS, "-S", src, "-B", tree, "-DENGINE_AOT_DEVICES=" + device)
         compiler._run(work, "ninja", "-C", tree, "-v", "-j3", "profile_check")
         binary = tree / "kernels" / ip / (kernel.module + ".bin")
@@ -190,7 +192,7 @@ def _check(run: Path, manifest: dict, row: dict, control: bool, launcher: Path, 
             status = "DEVICE_FAILURE"
         else:
             result.update(ip=ip, device_id=int(native[0][1]))
-            status = attention_test.verdict(code, output, KERNELS[manifest["kernel"]])
+            status = ADAPTERS[manifest["kernel"]].verdict(code, output)
     except OSError as exc:
         result["reason"] = str(exc)
         status = "DEVICE_FAILURE"

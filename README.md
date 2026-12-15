@@ -233,3 +233,11 @@ does not replace the engine's release checks.
 
 Run the host tests with `python3 -m unittest discover -s tests -v`. CI also checks formatting and lint
 with Ruff 0.17.0.
+
+## Add a kernel family
+
+Create a module named `profiler/kernels/<family>_family.py` with an iterable named `ADAPTERS`.
+Each [adapter](profiler/adapter.py) pairs one [kernel](profiler/spec.py) with the native modules,
+check and benchmark it needs. See [attention](profiler/kernels/attention_family.py) for an example.
+Include all fixture and generator files in `sources`. A family without a served worker stops at the
+built comparison. Only trusted in-tree modules load. See [ADR-0008](docs/adr/0008-kernel-families.md).
