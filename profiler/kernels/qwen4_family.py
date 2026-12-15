@@ -1,0 +1,57 @@
+"""Qwen4 prompt indexing, Gated DeltaNet chunk preparation and image attention."""
+
+from pathlib import Path
+
+from profiler.kernels.native import Native, native
+
+_ROOT = "kernels/models/qwen4/"
+_HERE = Path(__file__)
+_TEST = "core/tests/CMakeFiles/{0}.dir/{0}.cpp.o"
+ADAPTERS = [
+    native(
+        Native(
+            name="qwen4-index-score",
+            module="qwen4_35b_attn",
+            entry="p_idx_score_xmx",
+            cl=_ROOT + "prompt_attn_common.h",
+            loop="  for (uint s = 0; s < Q_IDX_D / 16; s++) {",
+            damage=("scores[(ulong)t * nb_max + lb] = score;", "scores[(ulong)t * nb_max + lb] = -score;"),
+            fixture=_HERE.with_name("index_score.cpp"),
+            shapes=[
+                {"rows": r, "position": p, "cards": c} for r, p, c in ((17, 2048, 1), (64, 8192, 2), (128, 16384, 1))
+            ],
+            objects=("core/CMakeFiles/engine_core.dir/models/qwen4/prompt.cpp.o",),
+            family=_HERE,
+            prefix="#ifndef ENGINE_HPG\n",
+            suffix="#endif\n",
+        )
+    ),
+    native(
+        Native(
+            name="qwen4-gdn-wy",
+            module="qwen4_35b_gdn_chunk",
+            entry="p_gdn_wy_prep",
+            cl=_ROOT + "prompt_gdn_chunk.cl",
+            loop="      for (uint kk = 0; kk <= t0; kk += 8) {",
+            damage=("bval[lid] = gb[", "bval[lid] = -gb["),
+            fixture=_HERE.with_name("gdn_wy.cpp"),
+            shapes=[{"rows": t, "keys": k, "heads": h} for t, k, h in ((61, 1, 2), (128, 8, 16), (257, 8, 16))],
+            objects=(_TEST.format("qwen4_gdn_chunk_test"),),
+            family=_HERE,
+        )
+    ),
+    native(
+        Native(
+            name="qwen4-vision-attention",
+            module="qwen4_35b_vision_attn",
+            entry="v_attn",
+            cl=_ROOT + "vision_attn.cl",
+            loop="  for (uint key0 = 0; key0 < npos; key0 += 16) {",
+            damage=("const float inv = 1.0f / lrow;", "const float inv = -1.0f / lrow;"),
+            fixture=_HERE.with_name("vision.cpp"),
+            shapes=[{"queries": q, "positions": n} for q, n in ((20, 36), (64, 128), (128, 256))],
+            objects=(_TEST.format("vision_test"),),
+            family=_HERE,
+        )
+    ),
+]

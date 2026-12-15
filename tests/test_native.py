@@ -64,3 +64,33 @@ class Native(unittest.TestCase):
                 self.assertEqual(file.read_text().count("if (!(k < K)) break;"), 3)
                 self.assertIn('"gemm_' + kind + '"', a.source(root))
                 self.assertEqual(a.arguments({"unroll": 4}, 7), ["7"])
+
+    def test_qwen_entries_bind_their_own_shapes(self):
+        for name, entry, field in (
+            ("qwen4-index-score", "p_idx_score_xmx", "position"),
+            ("qwen4-gdn-wy", "p_gdn_wy_prep", "keys"),
+            ("qwen4-vision-attention", "v_attn", "queries"),
+        ):
+            a = ADAPTERS[name]
+            driver = a.source(Path())
+            self.assertIn(f'"{entry}"', driver)
+            self.assertNotIn("@FIXTURE@", driver)
+            self.assertNotIn("@CASES@", driver)
+            self.assertTrue(all(field in w for w in a.workloads))
+            self.assertTrue(all(w["weight"] == 1 for w in a.workloads))
+            self.assertTrue(a.fingerprint())
+
+    def test_expansion_keeps_tail_and_rejects_early_exit(self):
+        a = ADAPTERS["qwen4-vision-attention"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "kernels/models/qwen4/vision_attn.cl"
+            path.parent.mkdir(parents=True)
+            loop = "  for (uint key0 = 0; key0 < npos; key0 += 16) { if (x) { update(); } }"
+            path.write_text(loop)
+            a.kernel.apply(root, {"unroll": 2})
+            self.assertEqual(path.read_text().count("update();"), 2)
+            self.assertIn("if (!(key0 < npos)) break;", path.read_text())
+            path.write_text(loop.replace("update();", "continue;"))
+            with self.assertRaises(ValueError):
+                a.kernel.apply(root, {"unroll": 2})
