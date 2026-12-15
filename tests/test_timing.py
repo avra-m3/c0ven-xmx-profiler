@@ -158,7 +158,7 @@ class Resumption(unittest.TestCase):
         def run(launcher, args, timeout, log):
             data = "DEVICE 20.1.0 1 42 1000\n" + "".join(
                 f"SAMPLE {case} {r} {arm} 100 5\n"
-                for case in range(len(timing.attention_timing.WORKLOADS))
+                for case in range(len(timing.ADAPTERS[manifest["kernel"]].workloads))
                 for r in range(3)
                 for arm in (0, 1, 1, 0)
             )
@@ -172,4 +172,6 @@ class Resumption(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inputs changed"):
             timing.measure(root, exe, 30, 4, "test", resume=True)
         with self.assertRaisesRegex(ValueError, "inputs changed"):
-            timing.measure(root, exe, 30, 3, "test", resume=True, weights=[2] * len(timing.attention_timing.WORKLOADS))
+            timing.measure(
+                root, exe, 30, 3, "test", resume=True, weights=[2] * len(timing.ADAPTERS[manifest["kernel"]].workloads)
+            )

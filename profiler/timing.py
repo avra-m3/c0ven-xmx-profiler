@@ -7,9 +7,8 @@ from tempfile import mkdtemp
 
 from profiler import compiler
 from profiler.correctness import _bundle, _hash, _identity, execute, screened, verified
-from profiler.kernels import attention_timing
-from profiler.kernels.attention import KERNELS
 from profiler.offline import _digest, _write
+from profiler.registry import ADAPTERS
 
 
 def _baseline(run: Path) -> tuple[dict, dict, Path]:
@@ -32,12 +31,13 @@ def _inputs(run: Path, manifest: dict, row: dict) -> dict[str, bytes]:
     files = {str(p.relative_to(src)): p.read_bytes() for p in src.rglob("*") if p.is_file()}
     if _digest(files) != manifest["source_sha256"]:
         raise ValueError("baseline source drift")
-    files["core/tests/profile_bench.cpp"] = attention_timing.source(src, KERNELS[manifest["kernel"]]).encode()
+    adapter = ADAPTERS[manifest["kernel"]]
+    files["core/tests/profile_bench.cpp"] = adapter.source(src).encode()
     files["core/tests/dispatch.h"] = Path(__file__).with_name("dispatch.h").read_bytes()
-    files["core/tests/CMakeLists.txt"] += b"""
-add_executable(profile_bench EXCLUDE_FROM_ALL profile_bench.cpp ../ze/ze.cpp)
+    files["core/tests/CMakeLists.txt"] += f"""
+add_executable(profile_bench EXCLUDE_FROM_ALL profile_bench.cpp ../ze/ze.cpp {" ".join(adapter.extra_sources)})
 target_link_libraries(profile_bench PRIVATE engine_core_build engine_ggml engine_warnings)
-"""
+""".encode()
     return files
 
 
@@ -87,9 +87,9 @@ def _parse(text: str, proof: dict, count: int, rounds: int) -> tuple[dict, list[
     return {"ip": ip, "device_id": int(device), "driver": driver, "timer_hz": int(hz)}, samples
 
 
-def workloads_for(weights: list[float] | None) -> list[dict]:
-    """Bind positive finite frequencies to the timing matrix, or use unit weights for None. Reject bad lists."""
-    workloads = attention_timing.WORKLOADS
+def workloads_for(kernel: str, weights: list[float] | None) -> list[dict]:
+    """Bind weights to the named kernel. None uses unit weights. Reject invalid frequencies or unknown names."""
+    workloads = ADAPTERS[kernel].workloads
     if weights is not None:
         if len(weights) != len(workloads) or any(not math.isfinite(w) or w <= 0 for w in weights):
             raise ValueError(f"expected {len(workloads)} positive finite weights")
@@ -122,7 +122,8 @@ def measure(
         raise ValueError("timing driver changed; rebuild")
     if not trial.isidentifier() or not 3 <= rounds <= 100:
         raise ValueError("use an identifier for the trial and 3 to 100 rounds")
-    workloads = workloads_for(weights)
+    adapter = ADAPTERS[manifest["kernel"]]
+    workloads = workloads_for(manifest["kernel"], weights)
     folder = run / "trials" / trial
     folder.mkdir(parents=True, exist_ok=resume)
     _, base_proof = verified(run, manifest, base)
@@ -135,7 +136,7 @@ def measure(
         "baseline": base_proof,
         "selection": sorted(selected) if selected is not None else None,
         "runner": _hash(Path(__file__)),
-        "adapter": _hash(Path(attention_timing.__file__)),
+        "adapter": adapter.fingerprint(),
         "launcher": _hash(launcher),
     }
     inputs = folder / "inputs.json"
@@ -155,7 +156,7 @@ def measure(
             str(exe),
             str(base_work / "build/kernels"),
             str(work / "build/kernels"),
-            *attention_timing.arguments(row["parameters"], rounds),
+            *adapter.arguments(row["parameters"], rounds),
         ]
         log = folder / (row["id"] + ".log")
         checkpoint = folder / (row["id"] + ".json")
@@ -169,7 +170,7 @@ def measure(
             code, output = execute(launcher, args, timeout, log)
             if code:
                 raise ValueError(f"benchmark exited {code}, see {log}")
-        device, samples = _parse(output, proof, len(attention_timing.WORKLOADS), rounds)
+        device, samples = _parse(output, proof, len(workloads), rounds)
         if reports and reports[0]["device"] != device:
             raise ValueError("device environment changed during trial")
         report = {

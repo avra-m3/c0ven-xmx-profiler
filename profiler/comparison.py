@@ -10,8 +10,8 @@ from pathlib import Path
 
 from profiler import compiler, isa, ranking
 from profiler.correctness import _identity, screened
-from profiler.kernels.attention import KERNELS
 from profiler.offline import _digest, _write
+from profiler.registry import KERNELS
 from profiler.targets import measured_scope
 
 

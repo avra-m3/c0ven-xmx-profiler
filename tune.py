@@ -6,8 +6,8 @@ from pathlib import Path
 from subprocess import CalledProcessError
 
 from profiler.compiler import DEVICES
-from profiler.kernels.attention import KERNELS
 from profiler.offline import run
+from profiler.registry import KERNELS
 from profiler.spec import candidates
 from profiler.targets import shortlist, target
 

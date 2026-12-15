@@ -5,8 +5,8 @@ from pathlib import Path
 from subprocess import CalledProcessError
 
 from profiler import ranking, report, timing
-from profiler.kernels.attention import KERNELS
 from profiler.offline import _write
+from profiler.registry import KERNELS
 from profiler.targets import measured_scope, target
 
 
@@ -39,7 +39,7 @@ def _main() -> int:
         first = timing.measure(
             run, launcher, args.timeout, args.rounds, args.trial, resume=args.resume, weights=args.weights
         )
-        workloads = timing.workloads_for(args.weights)
+        workloads = timing.workloads_for(manifest["kernel"], args.weights)
         chip = target(KERNELS[manifest["kernel"]], manifest["device"])
         gpu = first[0]["device"]
         scope = measured_scope(KERNELS[manifest["kernel"]], manifest, gpu)

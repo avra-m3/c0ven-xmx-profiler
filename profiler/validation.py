@@ -7,10 +7,9 @@ import time
 from pathlib import Path
 from statistics import median
 
-from profiler.kernels.attention import KERNELS
 from profiler.offline import _write
+from profiler.registry import ADAPTERS
 
-_WORKERS = dict.fromkeys(KERNELS, "attention_model.py")
 _METRICS = ("prefill_tps", "ttft", "decode_tps")
 
 
@@ -68,7 +67,9 @@ def validate(root: Path, launcher: Path, out: Path, ram_max: float, rounds: int)
     if out.is_relative_to(root / "A") or out.is_relative_to(root / "B"):
         raise ValueError("write results outside engine trees")
     spec = json.loads((root / "comparison.json").read_text())
-    worker = Path(__file__).resolve().parent / "kernels" / _WORKERS[spec["kernel"]]
+    worker = ADAPTERS[spec["kernel"]].worker
+    if worker is None:
+        raise ValueError("this kernel has no served comparison worker")
     for arm in "AB":
         if not (root / f"build-{arm}/verified.json").is_file():
             raise ValueError("build and verify both engines first")
