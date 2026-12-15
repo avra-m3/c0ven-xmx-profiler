@@ -114,6 +114,38 @@ stop on an unexpected result.
 | `TIMEOUT` | The command timed out or was killed |
 | `SKIPPED` | No completed check, including test exit 77 |
 
+## Measure kernel time
+
+After all checks pass, build the timing driver in the engine image. Run the second command with the same
+exclusive, model-free launcher as the numerical tests. Each comparison takes the lock separately.
+
+```sh
+python3 benchmark.py build /out/run
+python3 benchmark.py measure /out/run --launcher /path/to/launcher --trial search
+```
+
+The driver times one card's share of a launch. It reuses the numerical test's seeded input generator.
+It records the launch for the chunk bucket, with the active row count in the engine's prompt plan.
+The [workload matrix](profiler/kernels/attention_timing.py) covers dense, mixed and sparse rows, partial
+groups and one- and two-card head partitions. The matrix uses the engine's chunk sizes and positions
+for short prompts and prompts up to 32K tokens. It does not time communication between cards.
+
+All workloads have equal weight by default. Pass `--weights` followed by one positive frequency per
+case in matrix order if observed frequencies are available. `--rounds` sets the number of ABBA blocks
+after warmup. `--confirm` caps the number of promising candidates to rerun in fresh processes. If none
+qualifies, the fastest alternative gets a second comparison but cannot be nominated on that result alone.
+
+Each trial under `trials/` has `inputs.json`, one log and raw JSON file per schedule, and `ranking.json`.
+The same ranks and workload medians are in `ranking.csv`. A blank resource field means unknown.
+Samples use nanoseconds. Arm 0 is production. Arm 1 is the candidate. The production row compares the
+baseline with itself. Per-workload ranks use speedup against the paired baseline. Aggregate ranks and
+flags follow the [timing rules](docs/adr/0004-kernel-timing.md). The repeat trial has a `_repeat` suffix.
+A null nominee in `decision.json` means retain production. Nomination does not install a kernel.
+
+After interruption, repeat the command with `--resume` in the same environment. The profiler repeats
+the production self-comparison and checks the device and driver before accepting saved pairs. A new
+experiment needs a new trial name. Keep timing logs private.
+
 ## Documentation
 
 - [Architecture decisions](docs/adr/README.md): project boundaries, layout and screening rules.
