@@ -1,6 +1,6 @@
 # c0ven XMX profiler
 
-Prompt attention schedule search for [c0ven](https://github.com/avra-m3/c0ven) on Intel Xe2.
+XMX schedule search for [c0ven](https://github.com/avra-m3/c0ven) on Intel Xe2.
 The profiler builds the engine's kernels and matching host objects in private directories.
 Enumeration and compilation need no GPU. The numerical checks need a GPU but no model files.
 
@@ -14,7 +14,7 @@ python3 tune.py flash-next-attention --plan
 ```
 
 Each line is one JSON object. Qwen4-35B-A3B has 16 query heads and eight slots per KV head.
-Flash-Next has 24 query heads and 16 slots per KV head. Each kernel has 27 combinations before filtering:
+Flash-Next has 24 query heads and 16 slots per KV head. Each attention kernel has 27 combinations before filtering:
 
 | Parameter | Values | Unit |
 | --- | --- | --- |
@@ -26,6 +26,31 @@ The production schedule comes first, once. To select schedules, pass `--candidat
 mode. The file holds a JSON array, for example `[{"sg":8,"k":2,"v":4}]`. An empty array selects only
 production. A row outside the supported values gets a rejection reason. Missing or extra keys and
 non-integer values are input errors.
+
+## Fixed-launch kernels
+
+These kernels keep the production launch. `unroll` is 0 for the original source, 1 to request no compiler
+unrolling, or 2 or 4 to expand successive iterations with a tail check. The compiler may emit the
+same instructions for different schedules. The screen requires SIMD16, a GRF allocation,
+DPAS and no reported spills or private memory. The check and paired driver use the same seeded
+inputs in device memory. Only the check reads results back for comparison. These families have no
+served worker.
+
+| Kernel name | Native module | Operation |
+| --- | --- | --- |
+| `moe-gate-up-q4-k-runs`, `moe-down-q4-k-runs` | `qgemm_q4_k` | Cached fused gate/up or down |
+| `moe-gate-up-q4-k-file`, `moe-down-q4-k-file` | `qgemm_q4_k_file` | File-layout fused gate/up or down |
+
+[Expert shapes](profiler/kernels/expert_family.py) cover partial, full and mixed assignment tiles for
+a single expert. The reference multiplies ggml-dequantised Q4_K weights in double precision and
+applies SwiGLU for gate/up. The control negates the output. File layout uses synthetic blocks, not
+model files. For example:
+
+```sh
+python3 tune.py moe-gate-up-q4-k-runs --plan
+```
+
+For each module, build `kernel_<module>` and pass `<module>.bin` as the independent baseline.
 
 ## Build and screen
 
@@ -76,7 +101,7 @@ points to its attempt directory. Inspect `build.log` for commands and diagnostic
 
 The command exits nonzero on setup errors, a failed production baseline or a build error. An ordinary
 schedule rejection does not fail the run. Memory sizes are bytes. A missing field is `null`.
-Both kernels reject incorrect launch dimensions, SIMD or SLM, missing GRF allocation, reported private
+Both attention kernels reject incorrect launch dimensions, SIMD or SLM, missing GRF allocation, reported private
 memory or spills, and code without DPAS. DPAS counts are static. Instruction hashes include all paths
 through the last end of thread.
 
@@ -88,7 +113,7 @@ Use a trusted, complete offline run. In the engine build image:
 python3 hardware.py prepare /out/run
 ```
 
-This links c0ven's `attn_test.cpp` cases and both native attention modules in each schedule's own
+For attention this links c0ven's `attn_test.cpp` cases and both native attention modules in each schedule's own
 build tree. The tool verifies the saved baseline source, compiler and entry ISA. The negative control
 reverses the sign of the selected kernel’s output in a separate build. It leaves the reference untouched.
 
@@ -127,7 +152,7 @@ python3 benchmark.py build /out/run
 python3 benchmark.py measure /out/run --launcher /path/to/launcher --trial search
 ```
 
-The driver times one card's share of a launch. It reuses the numerical test's seeded input generator.
+The attention driver times one card's share of a launch. It reuses the numerical test's seeded input generator.
 It records the launch for the chunk bucket, with the active row count in the engine's prompt plan.
 The [workload matrix](profiler/kernels/attention_timing.py) covers dense, mixed and sparse rows, partial
 groups and one- and two-card head partitions. The matrix uses the engine's chunk sizes and positions

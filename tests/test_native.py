@@ -1,0 +1,51 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from profiler.kernels.native import _verdict
+from profiler.registry import ADAPTERS
+from profiler.spec import candidates
+
+
+class Native(unittest.TestCase):
+    def test_independent_expert_names_and_scopes(self):
+        ids = set()
+        for projection in ("gate-up", "down"):
+            for layout in ("file", "runs"):
+                a = ADAPTERS[f"moe-{projection}-q4-k-{layout}"]
+                self.assertEqual(a.kernel.module.endswith("_file"), layout == "file")
+                self.assertEqual(len(a.workloads), 3)
+                self.assertIn(a.kernel.entry, a.source(Path()))
+                ids.update(r["id"] for r in candidates(a.kernel))
+                self.assertIsNone(a.worker)
+        self.assertEqual(len(ids), 16)
+
+    def test_unroll_is_scoped_to_projection_and_layout(self):
+        a = ADAPTERS["moe-gate-up-q4-k-runs"]
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp) / "kernels/quant/qgemm.cl"
+            file.parent.mkdir(parents=True)
+            original = "  for (uint u = 0; u < units; u++) {\n    const uint s = u % UNITS_PER_BLOCK;\n}"
+            file.write_text(original)
+            a.kernel.apply(Path(tmp), a.kernel.baseline)
+            self.assertEqual(file.read_text(), original)
+            a.kernel.apply(Path(tmp), {"unroll": 2})
+            self.assertIn("!defined(LAYOUT_FILE)", file.read_text())
+            self.assertIn("if (!(u < units)) break;", file.read_text())
+            file.write_text("changed")
+            with self.assertRaises(ValueError):
+                a.kernel.apply(Path(tmp), a.kernel.baseline)
+
+    def test_control_requires_numerical_failure(self):
+        self.assertEqual(_verdict(2, 0, "CASE 0 PASS\nCASE 1 PASS\nPASS"), "PASS")
+        self.assertEqual(_verdict(2, 0, "CASE 0 PASS\nPASS"), "DEVICE_FAILURE")
+        self.assertEqual(_verdict(2, 1, "CASE 0 FAIL"), "NUMERICAL_FAILURE")
+        self.assertEqual(_verdict(2, 1, "invalid module"), "DEVICE_FAILURE")
+        self.assertEqual(_verdict(2, 1, "CASE 0 FAIL\nCASE 1 FAIL"), "DEVICE_FAILURE")
+
+    def test_native_screen(self):
+        screen = ADAPTERS["moe-down-q4-k-file"].kernel.screen
+        info = {"simd_size": 16, "grf_count": 256, "dpas_sites": 1, "private_size": None, "spill_size": None}
+        self.assertFalse(screen({}, info))
+        for k, v in (("simd_size", 8), ("dpas_sites", 0), ("grf_count", None), ("private_size", 4), ("spill_size", 8)):
+            self.assertTrue(screen({}, {**info, k: v}))
