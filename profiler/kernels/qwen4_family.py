@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from profiler.kernels import work
 from profiler.kernels.native import Native, native
 
 _ROOT = "kernels/models/qwen4/"
@@ -17,6 +18,7 @@ ADAPTERS = [
             loop="  for (uint s = 0; s < Q_IDX_D / 16; s++) {",
             damage=("scores[(ulong)t * nb_max + lb] = score;", "scores[(ulong)t * nb_max + lb] = -score;"),
             fixture=_HERE.with_name("index_score.cpp"),
+            estimate=work.index,
             shapes=[
                 {"rows": r, "position": p, "cards": c} for r, p, c in ((17, 2048, 1), (64, 8192, 2), (128, 16384, 1))
             ],
@@ -35,6 +37,7 @@ ADAPTERS = [
             loop="      for (uint kk = 0; kk <= t0; kk += 8) {",
             damage=("bval[lid] = gb[", "bval[lid] = -gb["),
             fixture=_HERE.with_name("gdn_wy.cpp"),
+            estimate=work.gdn,
             shapes=[{"rows": t, "keys": k, "heads": h} for t, k, h in ((61, 1, 2), (128, 8, 16), (257, 8, 16))],
             objects=(_TEST.format("qwen4_gdn_chunk_test"),),
             family=_HERE,
@@ -49,6 +52,7 @@ ADAPTERS = [
             loop="  for (uint key0 = 0; key0 < npos; key0 += 16) {",
             damage=("const float inv = 1.0f / lrow;", "const float inv = -1.0f / lrow;"),
             fixture=_HERE.with_name("vision.cpp"),
+            estimate=work.vision,
             shapes=[{"queries": q, "positions": n} for q, n in ((20, 36), (64, 128), (128, 256))],
             objects=(_TEST.format("vision_test"),),
             family=_HERE,

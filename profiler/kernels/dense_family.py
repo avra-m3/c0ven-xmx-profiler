@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from profiler.kernels import work
 from profiler.kernels.native import Native, native
 
 
@@ -23,6 +24,7 @@ def _dense(bf: bool) -> Native:
         ],
         objects=("core/tests/CMakeFiles/gemm_test.dir/gemm_test.cpp.o",),
         family=Path(__file__),
+        estimate=lambda shape: work.dense(shape, kind),
         defines=f"#define USE_BF16 {int(bf)}\n",
     )
 

@@ -1,11 +1,12 @@
 """Xe2 fixed-launch searches with the same deterministic fixture for checks and timestamps."""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from profiler.adapter import Adapter
+from profiler.adapter import Adapter, Work
 from profiler.spec import Kernel, Schedule
 
 _HERE = Path(__file__).parent
@@ -22,6 +23,7 @@ class Native:
     schedule and control. fixture supplies a C++ run_case function. shapes are
     ordered integer arguments. objects lists host targets, family the provider
     file and extra_sources the additional C++ paths relative to core/tests.
+    estimate supplies logical work per shape.
     prefix and suffix guard the change in shared device source. defines supplies fixture-only macros.
     """
 
@@ -35,6 +37,7 @@ class Native:
     shapes: list[dict]
     objects: tuple[str, ...]
     family: Path
+    estimate: Callable[[dict], Work]
     extra_sources: tuple[str, ...] = ()
     prefix: str = ""
     suffix: str = ""
@@ -153,6 +156,7 @@ def native(spec: Native) -> Adapter:
     )
     return Adapter(
         kernel=kernel,
+        estimate=spec.estimate,
         modules=(spec.module,),
         configure=partial(_configure, spec),
         verdict=partial(_verdict, len(spec.shapes)),

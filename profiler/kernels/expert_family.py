@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from profiler.kernels import work
 from profiler.kernels.native import Native, native
 
 
@@ -37,6 +38,7 @@ def _expert(gate: bool, file: bool) -> Native:
         objects=("core/tests/CMakeFiles/qgemm_test.dir/qgemm_test.cpp.o",),
         extra_sources=("../load/runs.cpp",),
         family=Path(__file__),
+        estimate=lambda shape: work.expert(shape, gate),
         defines=f"#define GATE {int(gate)}\n#define FILE_LAYOUT {int(file)}\n",
     )
 

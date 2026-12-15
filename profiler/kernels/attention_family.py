@@ -4,12 +4,13 @@ from functools import partial
 from pathlib import Path
 
 from profiler.adapter import Adapter
-from profiler.kernels import attention, attention_test, attention_timing
+from profiler.kernels import attention, attention_test, attention_timing, work
 
 _HERE = Path(__file__).parent
 ADAPTERS = [
     Adapter(
         kernel=kernel,
+        estimate=partial(work.attention, flash=kernel == attention.FLASH),
         modules=attention_test.MODULES,
         configure=partial(attention_test.configure, spec=kernel),
         verdict=partial(attention_test.verdict, spec=kernel),

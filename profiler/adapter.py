@@ -9,6 +9,15 @@ from profiler.spec import Kernel, Schedule, candidates
 
 
 @dataclass(frozen=True)
+class Work:
+    """Estimated useful matrix FLOPs and logical bytes per launch at the named DPAS precision."""
+
+    precision: str
+    flops: int
+    traffic: int
+
+
+@dataclass(frozen=True)
 class Adapter:
     """Bind a kernel to its private builds and measurements.
 
@@ -18,7 +27,8 @@ class Adapter:
     source renders the timing driver from pristine source; arguments encodes a
     schedule and ABBA round count. sources names files that invalidate saved
     proofs when changed. extra_sources are engine files relative to core/tests.
-    worker is an optional served comparison script. Callbacks raise ValueError
+    worker is an optional served comparison script. estimate models a workload in FLOPs
+    and bytes for optional roofline analysis. Callbacks raise ValueError
     on incompatible input and propagate file errors.
     """
 
@@ -32,6 +42,7 @@ class Adapter:
     sources: tuple[Path, ...]
     extra_sources: tuple[str, ...] = ()
     worker: Path | None = None
+    estimate: Callable[[dict], Work] | None = None
 
     def fingerprint(self) -> str:
         """Hash this adapter's source inputs, including templates. Raise OSError if absent."""
