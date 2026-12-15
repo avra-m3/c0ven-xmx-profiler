@@ -146,6 +146,27 @@ After interruption, repeat the command with `--resume` in the same environment. 
 the production self-comparison and checks the device and driver before accepting saved pairs. A new
 experiment needs a new trial name. Keep timing logs private.
 
+## Prepare a model comparison
+
+Use the same production Git clone and the completed trial. Preparation reads committed files and
+recomputes the decision from both sets of samples. It stops if no candidate qualifies.
+
+```sh
+python3 compare.py prepare /out/run --source /src --trial search --out /out/comparison
+python3 compare.py build /out/comparison --jobs 4
+```
+
+For an investigation only, `prepare --exploratory` allows a repeated alternative that did not win.
+It leaves the nomination empty. The new directory contains production in `A/`, the variant in `B/`,
+`candidate.patch` and `comparison.json`. The manifest records the two kernel results and the intended
+ABBA order. Keep these files private.
+
+Run `build` on fresh trees in the engine image. It builds both native engines and checks the attention
+modules against their screens. It neither installs Python dependencies nor starts a server.
+A verified build is not a model result. Model validation needs the engine's
+[checking procedure](https://github.com/avra-m3/c0ven/blob/main/docs/TESTING.md#checking-a-change)
+with full resource admission, never the model-free launcher.
+
 ## Documentation
 
 - [Architecture decisions](docs/adr/README.md): project boundaries, layout and screening rules.

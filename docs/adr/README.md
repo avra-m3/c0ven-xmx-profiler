@@ -6,3 +6,4 @@ Each record covers one decision. To change one, add a record and link the two.
 - [0002: screen isolated schedules against a production build](0002-offline-screen.md)
 - [0003: separate compilation from device access](0003-device-access.md)
 - [0004: time paired native dispatches](0004-kernel-timing.md)
+- [0005: prepare isolated engine comparisons](0005-comparison-trees.md)
