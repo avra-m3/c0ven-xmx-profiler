@@ -29,22 +29,7 @@ int main(int argc, char **argv) {
   constexpr uint32_t card = 0;
   ze::Library baseline(rt, argv[1]), candidate(rt, argv[2]);
   if (baseline.spirv(card) || candidate.spirv(card)) return 2;
-  const auto &gpu = rt.cards()[card];
-  uint32_t count = 0;
-  ZE_CHECK(zeDriverGet(&count, nullptr));
-  std::vector<ze_driver_handle_t> drivers(count);
-  ZE_CHECK(zeDriverGet(&count, drivers.data()));
-  for (auto driver : drivers) {
-    uint32_t ndev = 0;
-    ZE_CHECK(zeDeviceGet(driver, &ndev, nullptr));
-    std::vector<ze_device_handle_t> devices(ndev);
-    ZE_CHECK(zeDeviceGet(driver, &ndev, devices.data()));
-    if (std::find(devices.begin(), devices.end(), gpu.device) == devices.end()) continue;
-    ze_driver_properties_t props = {ZE_STRUCTURE_TYPE_DRIVER_PROPERTIES};
-    ZE_CHECK(zeDriverGetProperties(driver, &props));
-    std::printf("DEVICE %s %u %u %llu\n", gpu.ip().c_str(), gpu.device_id, props.driverVersion,
-                (unsigned long long)gpu.timer_hz);
-  }
+  profile::device(rt);
   ze::List L(rt, card, ze::List::immediate);
   ze::Queue queue(rt, card);
   for (int i = 5; i < argc; i += 4) {

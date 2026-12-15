@@ -1,6 +1,8 @@
 // Time two pre-recorded dispatches on one queue. Each list signals its own timestamp event.
 #pragma once
 
+#include <algorithm>
+#include <vector>
 #include <chrono>
 #include <cstdio>
 #include <stdexcept>
@@ -9,6 +11,25 @@
 
 namespace profile {
 using namespace engine;
+
+inline void device(ze::Runtime &rt) {
+  const auto &gpu = rt.cards()[0];
+  uint32_t count = 0;
+  ZE_CHECK(zeDriverGet(&count, nullptr));
+  std::vector<ze_driver_handle_t> drivers(count);
+  ZE_CHECK(zeDriverGet(&count, drivers.data()));
+  for (auto driver : drivers) {
+    uint32_t ndev = 0;
+    ZE_CHECK(zeDeviceGet(driver, &ndev, nullptr));
+    std::vector<ze_device_handle_t> devices(ndev);
+    ZE_CHECK(zeDeviceGet(driver, &ndev, devices.data()));
+    if (std::find(devices.begin(), devices.end(), gpu.device) == devices.end()) continue;
+    ze_driver_properties_t props = {ZE_STRUCTURE_TYPE_DRIVER_PROPERTIES};
+    ZE_CHECK(zeDriverGetProperties(driver, &props));
+    std::printf("DEVICE %s %u %u %llu\n", gpu.ip().c_str(), gpu.device_id, props.driverVersion,
+                (unsigned long long)gpu.timer_hz);
+  }
+}
 
 inline void measure(ze::Runtime &rt, ze::List &base, ze::List &candidate, ze::EventPool &events,
                     unsigned workload, unsigned rounds) {

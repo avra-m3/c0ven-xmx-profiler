@@ -1,0 +1,164 @@
+"""Xe2 fixed-launch searches with the same deterministic fixture for checks and timestamps."""
+
+import re
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+
+from profiler.adapter import Adapter
+from profiler.spec import Kernel, Schedule
+
+_HERE = Path(__file__).parent
+_DRIVER = _HERE / "dispatch_fixture.cpp"
+_DISPATCH = _HERE.parent / "dispatch.h"
+
+
+@dataclass(frozen=True)
+class Native:
+    """Describe one Xe2 entry with an unchanged launch and an adjustable loop expansion.
+
+    name is the CLI key, module and entry identify the binary and symbol, cl is
+    relative to the engine. loop and damage are exact source anchors for the
+    schedule and control. fixture supplies a C++ run_case function. shapes are
+    ordered integer arguments. objects lists host targets, family the provider
+    file and extra_sources the additional C++ paths relative to core/tests.
+    prefix and suffix guard the change in shared device source. defines supplies fixture-only macros.
+    """
+
+    name: str
+    module: str
+    entry: str
+    cl: str
+    loop: str
+    damage: tuple[str, str]
+    fixture: Path
+    shapes: list[dict]
+    objects: tuple[str, ...]
+    family: Path
+    extra_sources: tuple[str, ...] = ()
+    prefix: str = ""
+    suffix: str = ""
+    defines: str = ""
+
+
+def _rewrite(path: Path, old: str, new: str) -> None:
+    text = path.read_text()
+    if text.count(old) != 1:
+        raise ValueError(f"{path.name}: expected one occurrence of {old!r}")
+    path.write_text(text.replace(old, new))
+
+
+def _apply(spec: Native, root: Path, params: Schedule) -> None:
+    factor = params["unroll"]
+    path = root / spec.cl
+    text = path.read_text()
+    if text.count(spec.loop) != 1:
+        raise ValueError("expected one target loop")
+    if not factor:
+        return
+    start = text.index(spec.loop)
+    header = text[start : text.index("{", start)]
+    match = re.fullmatch(r"\s*for \(uint (\w+) = 0; (\w+ < [\w /]+); (\w+(?:\+\+| \+= \d+))\) ", header)
+    if not match:
+        raise ValueError("unsupported loop header")
+    _, condition, step = match.groups()
+    # Only expand simple counted loops with no jumps or conditional braces.
+    depth = 0
+    for i in range(start + len(header), len(text)):
+        depth += (text[i] == "{") - (text[i] == "}")
+        if not depth:
+            break
+    body = text[start + len(header) : i + 1]
+    if depth or re.search(r"\b(break|continue|goto|return)\b|//.*[{}]|/\*", body):
+        raise ValueError("unsupported loop body")
+    original = header + body
+    if factor == 1:
+        expanded = "__attribute__((opencl_unroll_hint(1)))\n" + original
+    else:
+        separator = f"\n    {step};\n    if (!({condition})) break;\n    "
+        expanded = header + "{\n    " + separator.join([body] * factor) + "\n  }"
+    if spec.prefix:
+        expanded = spec.prefix + expanded + "\n#else\n" + original + "\n" + spec.suffix
+    path.write_text(text[:start] + expanded + text[i + 1 :])
+
+
+def _screen(params: Schedule, info: dict) -> list[str]:
+    reasons = []
+    if info["simd_size"] != 16 or not info["grf_count"] or not info["dpas_sites"]:
+        reasons.append("expected SIMD16, allocated GRFs and DPAS")
+    if info["private_size"] or info["spill_size"]:
+        reasons.append("private memory or spills")
+    return reasons
+
+
+def _render(spec: Native, ip: str = "") -> str:
+    shapes = ", ".join("{" + ",".join(map(str, shape.values())) + "}" for shape in spec.shapes)
+    return (
+        (spec.defines + _DRIVER.read_text())
+        .replace("@MODULE@", spec.module)
+        .replace("@ENTRY@", spec.entry)
+        .replace("@IP@", ip)
+        .replace("@CASES@", shapes)
+        .replace("@FIXTURE@", spec.fixture.read_text())
+    )
+
+
+def _configure(spec: Native, src: Path, ip: str, control: bool) -> None:
+    if control:
+        _rewrite(src / spec.cl, *spec.damage)
+    tests = src / "core/tests"
+    (tests / "profile_check.cpp").write_text(_render(spec, ip))
+    (tests / "dispatch.h").write_bytes(_DISPATCH.read_bytes())
+    with (tests / "CMakeLists.txt").open("a") as f:
+        f.write(f"""
+add_executable(profile_check EXCLUDE_FROM_ALL profile_check.cpp ../ze/ze.cpp {" ".join(spec.extra_sources)})
+target_link_libraries(profile_check PRIVATE engine_core_build engine_ggml engine_warnings)
+add_dependencies(profile_check kernel_{spec.module})
+""")
+
+
+def _verdict(count: int, code: int, output: str) -> str:
+    lines = output.splitlines()
+    cases = [line for line in lines if line.startswith("CASE ")]
+    if cases == [f"CASE {i} PASS" for i in range(count)] and code == 0 and lines[-1] == "PASS":
+        return "PASS"
+    if (
+        code == 1
+        and 0 < len(cases) <= count
+        and cases[:-1] == [f"CASE {i} PASS" for i in range(len(cases) - 1)]
+        and cases[-1] == f"CASE {len(cases) - 1} FAIL"
+    ):
+        return "NUMERICAL_FAILURE"
+    return "DEVICE_FAILURE"
+
+
+def native(spec: Native) -> Adapter:
+    """Build a fixed-launch adapter for spec. Reject missing or inconsistent shape dimensions."""
+    if not spec.shapes or any(
+        list(shape) != list(spec.shapes[0]) or not shape or any(type(v) is not int or v < 0 for v in shape.values())
+        for shape in spec.shapes
+    ):
+        raise ValueError("expected ordered integer shape fields")
+    kernel = Kernel(
+        architecture="xe2",
+        name=spec.name,
+        module=spec.module,
+        entry=spec.entry,
+        objects=spec.objects,
+        axes={"unroll": (0, 1, 2, 4)},
+        baseline={"unroll": 0},
+        constraints=lambda _: [],
+        apply=partial(_apply, spec),
+        screen=_screen,
+    )
+    return Adapter(
+        kernel=kernel,
+        modules=(spec.module,),
+        configure=partial(_configure, spec),
+        verdict=partial(_verdict, len(spec.shapes)),
+        workloads=[{**shape, "weight": 1} for shape in spec.shapes],
+        source=lambda _: _render(spec),
+        arguments=lambda _, rounds: [str(rounds)],
+        sources=(Path(__file__), spec.family, _DRIVER, _DISPATCH, spec.fixture),
+        extra_sources=spec.extra_sources,
+    )
