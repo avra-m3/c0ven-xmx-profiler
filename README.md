@@ -144,14 +144,22 @@ in the engine environment and return the process status and output. Use a model-
 for this command. It needs no model files. The default `--timeout 300` counts seconds after admission.
 
 Each schedule has a `prepared.json` build record and a `correctness.json` result with the log location.
-The control has its own directory, `negative-control/`. Intact builds are reusable. Checks run anew and
-stop on an unexpected result.
+The control has its own directory, `negative-control/`. Intact builds are reusable. Checks stop on an unexpected result.
+To continue after an interruption, repeat `check` with `--resume`. Production and the control
+run again. A candidate pass is reusable only for the same build, device IP and ID, launcher bytes
+and timeout, with its original log intact. Without this flag every check runs again.
+
+For checks, timing and calibration, the launcher reserves exit 75 for denied admission and 76 for a
+live guard stop. Return these only for resource stops. Other failures keep their process status.
+The profiler never retries automatically.
 
 | Result | Meaning |
 | --- | --- |
 | `PASS` | All reference cases passed on the requested native target |
 | `NUMERICAL_FAILURE` | Tolerance or output guard failed. Expected only for the control |
 | `BUILD_FAILURE` | Compilation, link or module verification failed |
+| `ADMISSION_DENIED` | The launcher refused to start the test |
+| `GUARD_STOP` | A live resource guard stopped the test |
 | `DEVICE_FAILURE` | Wrong device, launcher error, incomplete test output or other execution error |
 | `TIMEOUT` | The command timed out or was killed |
 | `SKIPPED` | No completed check, including test exit 77 |

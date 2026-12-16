@@ -24,13 +24,23 @@ class Correctness(unittest.TestCase):
         self.row = {"id": "test", "baseline": True}
         self.folder = self.root / "test"
         self.folder.mkdir()
+        self.launcher = self.root / "launcher"
+        self.launcher.write_text("launcher")
         self.bundle = {"key": "one"}
         self.enterContext(redirect_stdout(io.StringIO()))
-        self.enterContext(patch.object(checks, "_bundle", return_value=(self.folder, self.bundle)))
+
+        def bundle(run, manifest, row, control):
+            return run / ("negative-control" if control else row["id"]), self.bundle
+
+        self.enterContext(patch.object(checks, "_bundle", bundle))
 
     def attempt(self, code, output):
-        with patch.object(checks, "execute", return_value=(code, output)):
-            status = checks._check(self.root, self.manifest, self.row, False, Path("launcher"), 60)
+        def execute(launcher, args, timeout, log):
+            log.write_text(output)
+            return code, output
+
+        with patch.object(checks, "execute", execute):
+            status = checks._check(self.root, self.manifest, self.row, False, self.launcher, 60)
         proof = json.loads((self.folder / "correctness.json").read_text())
         self.assertEqual(proof["exit_code"], code)
         self.assertEqual(proof["status"], status)
@@ -38,6 +48,8 @@ class Correctness(unittest.TestCase):
 
     def test_classification_and_gate(self):
         for code, output, status in (
+            (75, "", "ADMISSION_DENIED"),
+            (76, _PASS, "GUARD_STOP"),
             (77, "SKIP", "SKIPPED"),
             (124, "", "TIMEOUT"),
             (1, "no GPU", "DEVICE_FAILURE"),
@@ -57,14 +69,42 @@ class Correctness(unittest.TestCase):
         with self.assertRaises(ValueError):
             checks.verified(self.root, self.manifest, self.row)
 
-    def test_only_numerical_failure_is_an_accepted_control(self):
+    def test_resume_requires_fresh_controls_and_matching_pass(self):
         rows = [(self.manifest, self.row), (self.manifest, {"id": "variant", "baseline": False})]
-        self.enterContext(patch.object(checks, "screened", return_value=rows))
-        for control in ("PASS", "TIMEOUT", "NUMERICAL_FAILURE"):
-            with patch.object(checks, "_check", side_effect=["PASS", control, "PASS"]) as call:
-                ok = checks.check(self.root, Path("launcher"), 60)
-                self.assertEqual(ok, control == "NUMERICAL_FAILURE")
-                self.assertEqual(call.call_count, 3 if ok else 2)
+        for name in ("negative-control", "variant"):
+            (self.root / name).mkdir()
+        self.enterContext(patch.object(checks, "screened", side_effect=lambda _: iter(rows)))
+        self.outputs = iter(())
+
+        def execute(launcher, args, timeout, log):
+            code, output = next(self.outputs)
+            log.write_text(output)
+            return code, output
+
+        self.enterContext(patch.object(checks, "execute", execute))
+        for control in ((0, _PASS), (76, _PASS), (124, "")):
+            self.outputs = iter([(0, _PASS), control])
+            self.assertFalse(checks.check(self.root, self.launcher, 60, resume=True))
+
+        start = [(0, _PASS), (1, _NATIVE + "wrote past attention output")]
+        self.outputs = iter([*start, (75, "")])
+        self.assertFalse(checks.check(self.root, self.launcher, 60))
+        self.outputs = iter([*start, (0, _PASS)])
+        self.assertTrue(checks.check(self.root, self.launcher, 60, resume=True))
+        self.outputs = iter(start)
+        self.assertTrue(checks.check(self.root, self.launcher, 60, resume=True))
+
+        variant = rows[1][1]
+        for timeout, device in ((61, 1), (60, 2)):
+            self.assertFalse(checks._reusable(self.root, self.manifest, variant, self.launcher, timeout, device))
+        self.launcher.write_text("changed")
+        self.assertFalse(checks._reusable(self.root, self.manifest, variant, self.launcher, 60, 1))
+        self.launcher.write_text("launcher")
+        folder = self.root / "variant"
+        proof = json.loads((folder / "correctness.json").read_text())
+        (folder / proof["log"]).write_text("truncated")
+        self.outputs = iter([*start, (76, "")])
+        self.assertFalse(checks.check(self.root, self.launcher, 60, resume=True))
 
     def test_truncated_results(self):
         self.assertEqual(verdict(0, _NATIVE + _CASE * 11 + "PASS\n"), "DEVICE_FAILURE")

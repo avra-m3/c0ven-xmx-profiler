@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 from profiler import compiler
-from profiler.correctness import _bundle, _hash, _identity, execute, screened, verified
+from profiler.correctness import _bundle, _hash, _identity, execute, resource_status, screened, verified
 from profiler.offline import _digest, _write
 from profiler.registry import ADAPTERS
 
@@ -169,7 +169,7 @@ def measure(
         else:
             code, output = execute(launcher, args, timeout, log)
             if code:
-                raise ValueError(f"benchmark exited {code}, see {log}")
+                raise ValueError(f"benchmark exited {resource_status(code) or code}, see {log}")
         device, samples = _parse(output, proof, len(workloads), rounds)
         if reports and reports[0]["device"] != device:
             raise ValueError("device environment changed during trial")

@@ -9,7 +9,7 @@ from tempfile import mkdtemp
 from profiler import compiler, isa, timing
 from profiler.adapter import Work
 from profiler.comparison import _trial
-from profiler.correctness import _hash, _identity, execute, screened, verified
+from profiler.correctness import _hash, _identity, execute, resource_status, screened, verified
 from profiler.offline import _digest, _write
 from profiler.registry import ADAPTERS
 
@@ -124,7 +124,7 @@ def measure(run: Path, launcher: Path, rounds: int, timeout: int) -> None:
         launcher, [str(root / "build/core/tests/profile_rates"), str(rounds), proof["ip"]], timeout, log
     )
     if code:
-        raise ValueError(f"calibration failed: {code}, see {log}")
+        raise ValueError(f"calibration failed: {resource_status(code) or code}, see {log}")
     measured = _rates(output, proof, rounds)
     _write(
         checkpoint,

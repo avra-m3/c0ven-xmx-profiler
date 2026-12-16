@@ -153,6 +153,11 @@ def prepare(run: Path, baseline_only: bool = False) -> bool:
     return True
 
 
+def resource_status(code: int) -> str | None:
+    """Map reserved launcher exits to resource stops. Return None for other process statuses."""
+    return {75: "ADMISSION_DENIED", 76: "GUARD_STOP"}.get(code)
+
+
 def execute(launcher: Path, args: list[str], timeout: int, log: Path) -> tuple[int, str]:
     """Run args through the site's locking launcher with a positive timeout in seconds.
 
@@ -176,15 +181,19 @@ def _check(run: Path, manifest: dict, row: dict, control: bool, launcher: Path, 
         "control": control,
         "log": str(log.relative_to(folder)),
         "timeout_s": timeout,
+        "launcher": _hash(launcher),
     }
     checkpoint = folder / "correctness.json"
     _write(checkpoint, {**result, "status": "SKIPPED"})
     try:
         code, output = execute(launcher, [str(work / "build/core/tests/profile_check")], timeout, log)
         result["exit_code"] = code
+        result["log_sha256"] = _hash(log)
         ip = compiler.DEVICES[manifest["device"]]
         native = re.findall(r"^NATIVE (\S+) (\d+)$", output, re.MULTILINE)
-        if code in (124, 137):
+        if stop := resource_status(code):
+            status = stop
+        elif code in (124, 137):
             status = "TIMEOUT"
         elif code == 77:
             status = "SKIPPED"
@@ -213,18 +222,49 @@ def verified(run: Path, manifest: dict, row: dict) -> tuple[Path, dict]:
     return work, proof
 
 
-def check(run: Path, launcher: Path, timeout: int, baseline_only: bool = False) -> bool:
-    """Run the baseline, negative control and optionally all screened candidates.
+def _reusable(run: Path, manifest: dict, row: dict, launcher: Path, timeout: int, device: int) -> bool:
+    try:
+        _, proof = verified(run, manifest, row)
+        log = run / row["id"] / proof["log"]
+        return (
+            proof["exit_code"] == 0
+            and proof["device_id"] == device
+            and proof["ip"] == compiler.DEVICES[manifest["device"]]
+            and proof["timeout_s"] == timeout
+            and proof["launcher"] == _hash(launcher)
+            and proof["log_sha256"] == _hash(log)
+        )
+    except (OSError, KeyError, ValueError, TypeError):
+        return False
 
-    launcher owns exclusive access. timeout is seconds per executable. Stop on
-    unexpected outcomes. Missing or stale builds raise file errors or ValueError.
+
+def check(run: Path, launcher: Path, timeout: int, baseline_only: bool = False, resume: bool = False) -> bool:
+    """Check production and control, then screened candidates unless baseline_only.
+
+    launcher owns exclusive access. timeout is seconds per executable. On resume
+    reuse only matching candidate passes on the freshly checked device. Return
+    False on unexpected outcomes. Missing or stale builds raise file errors or ValueError.
     """
-    for manifest, row in screened(run):
+    rows = screened(run)
+    manifest, base = next(rows)
+    if _check(run, manifest, base, False, launcher, timeout) != "PASS":
+        return False
+    if _check(run, manifest, base, True, launcher, timeout) != "NUMERICAL_FAILURE":
+        return False
+    _, proof = verified(run, manifest, base)
+    device = proof["device_id"]
+    control = json.loads((run / _CONTROL / "correctness.json").read_text())
+    if control["device_id"] != device:
+        raise ValueError("control was checked on a different device")
+    if baseline_only:
+        return True
+    for _, row in rows:
+        if resume and _reusable(run, manifest, row, launcher, timeout, device):
+            print(row["id"], "REUSED", flush=True)
+            continue
         if _check(run, manifest, row, False, launcher, timeout) != "PASS":
             return False
-        if row["baseline"]:
-            if _check(run, manifest, row, True, launcher, timeout) != "NUMERICAL_FAILURE":
-                return False
-            if baseline_only:
-                break
+        _, candidate = verified(run, manifest, row)
+        if candidate["device_id"] != device:
+            raise ValueError("candidate was checked on a different device")
     return True
