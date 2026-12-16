@@ -2,12 +2,14 @@
 
 import json
 import math
+from dataclasses import asdict
 from pathlib import Path
 from tempfile import mkdtemp
 
 from profiler import compiler
 from profiler.correctness import _bundle, _hash, _identity, execute, resource_status, screened, verified
 from profiler.offline import _digest, _write
+from profiler.regimes import HardwareEnvelope, group
 from profiler.registry import ADAPTERS
 
 
@@ -26,13 +28,14 @@ def _baseline(run: Path) -> tuple[dict, dict, Path]:
     return manifest, row, work
 
 
-def _inputs(run: Path, manifest: dict, row: dict) -> dict[str, bytes]:
+def _inputs(run: Path, manifest: dict, row: dict, suites: dict | None = None) -> dict[str, bytes]:
     src = run / row["id"] / row["directory"] / "src"
     files = {str(p.relative_to(src)): p.read_bytes() for p in src.rglob("*") if p.is_file()}
     if _digest(files) != manifest["source_sha256"]:
         raise ValueError("baseline source drift")
     adapter = ADAPTERS[manifest["kernel"]]
-    files["core/tests/profile_bench.cpp"] = adapter.source(src).encode()
+    source = adapter.regimes.source(suites) if suites is not None else adapter.source(src)
+    files["core/tests/profile_bench.cpp"] = source.encode()
     files["core/tests/dispatch.h"] = Path(__file__).with_name("dispatch.h").read_bytes()
     files["core/tests/CMakeLists.txt"] += f"""
 add_executable(profile_bench EXCLUDE_FROM_ALL profile_bench.cpp ../ze/ze.cpp {" ".join(adapter.extra_sources)})
@@ -42,10 +45,36 @@ target_link_libraries(profile_bench PRIVATE engine_core_build engine_ggml engine
     return files
 
 
-def build(run: Path) -> None:
-    """Build a shared timing executable from run's verified baseline. Propagate build or validation errors."""
+def _suites(kernel: str, hardware: HardwareEnvelope) -> dict:
+    adapter = ADAPTERS[kernel]
+    backend = adapter.regimes
+    if backend is None:
+        raise ValueError(f"{kernel} has no regime timing adapter")
+    suites = backend.generate(hardware)
+    axes = backend.transfer_axes
+    if not axes:
+        raise ValueError("regime adapter has no shape axes")
+    seen = {tuple(row[k] for k in axes) for row in adapter.workloads}
+    for phase in ("exploration", "holdout"):
+        cases = suites[phase]
+        keys = {(tuple(row[k] for k in axes), group(row)) for row in cases}
+        dims = {shape for shape, _ in keys}
+        if not cases or len(keys) != len(cases) or dims & seen:
+            raise ValueError(f"{phase} timing shapes repeat or overlap another suite")
+        seen.update(dims)
+    return suites
+
+
+def build(run: Path, hardware: HardwareEnvelope | None = None) -> None:
+    """Build a timing executable from run's verified baseline.
+
+    Optional hardware selects hardware-relative timing suites instead of legacy
+    fixtures. Invalid evidence or unsupported adapters raise ValueError. Build
+    and file errors propagate.
+    """
     manifest, row, _ = _baseline(run)
-    files = _inputs(run, manifest, row)
+    suites = _suites(manifest["kernel"], hardware) if hardware is not None else None
+    files = _inputs(run, manifest, row, suites)
     tools = compiler.toolchain(files["Dockerfile"])
     if tools["tools"] != manifest["toolchain"]["tools"]:
         raise ValueError("compiler mismatch")
@@ -60,7 +89,10 @@ def build(run: Path) -> None:
     )
     compiler._run(work, "ninja", "-C", tree, "-v", "-j3", "profile_bench")
     exe = tree / "core/tests/profile_bench"
-    _write(run / "timing.json", {"exe": str(exe), "sha256": _hash(exe), "inputs": _digest(files), "tools": tools})
+    spec = {"exe": str(exe), "sha256": _hash(exe), "inputs": _digest(files), "tools": tools}
+    if suites is not None:
+        spec.update(hardware=asdict(hardware), suites=suites)
+    _write(run / "timing.json", spec)
 
 
 def _parse(text: str, proof: dict, count: int, rounds: int) -> tuple[dict, list[dict]]:
@@ -107,24 +139,36 @@ def measure(
     selected: set[str] | None = None,
     resume: bool = False,
     weights: list[float] | None = None,
+    phase: str | None = None,
 ) -> list[dict]:
     """Measure verified schedules in run, optionally restricted to selected IDs plus production.
 
     trial names a fresh directory unless resume requests matching completed pairs.
     Run rounds ABBA blocks per case with timeout seconds under launcher.
-    weights are the positive ranking frequencies in workload order, default one per case.
+    weights are the positive ranking frequencies in legacy workload order, default one
+    per case. Phase must name exploration or holdout for a regime build; weights
+    cannot be provided with a phase.
     Return raw reports. Invalid evidence or output raises
     ValueError. File and launcher errors propagate. A failed run retains its log.
     """
     manifest, base, base_work = _baseline(run)
     spec = json.loads((run / "timing.json").read_text())
     exe = Path(spec["exe"])
-    if spec["inputs"] != _digest(_inputs(run, manifest, base)) or _hash(exe) != spec["sha256"]:
+    suites = None
+    if "hardware" in spec:
+        if phase not in ("exploration", "holdout") or weights is not None:
+            raise ValueError("regime timing requires a phase and does not accept weights")
+        suites = _suites(manifest["kernel"], HardwareEnvelope(**spec["hardware"]))
+        if suites != spec["suites"]:
+            raise ValueError("timing suites changed; rebuild")
+    elif phase is not None or "suites" in spec:
+        raise ValueError("missing regime timing build")
+    if spec["inputs"] != _digest(_inputs(run, manifest, base, suites)) or _hash(exe) != spec["sha256"]:
         raise ValueError("timing driver changed; rebuild")
     if not trial.isidentifier() or not 3 <= rounds <= 100:
         raise ValueError("use an identifier for the trial and 3 to 100 rounds")
     adapter = ADAPTERS[manifest["kernel"]]
-    workloads = workloads_for(manifest["kernel"], weights)
+    workloads = suites[phase] if suites is not None else workloads_for(manifest["kernel"], weights)
     folder = run / "trials" / trial
     folder.mkdir(parents=True, exist_ok=resume)
     _, base_proof = verified(run, manifest, base)
@@ -140,6 +184,8 @@ def measure(
         "adapter": adapter.fingerprint(),
         "launcher": _hash(launcher),
     }
+    if suites is not None:
+        context["phase"] = phase
     inputs = folder / "inputs.json"
     if inputs.exists() and json.loads(inputs.read_text()) != context:
         raise ValueError("timing inputs changed; choose a new trial")
@@ -159,6 +205,8 @@ def measure(
             str(work / "build/kernels"),
             *adapter.arguments(row["parameters"], rounds),
         ]
+        if phase is not None:
+            args.append(phase)
         log = folder / (row["id"] + ".log")
         checkpoint = folder / (row["id"] + ".json")
         # Recheck the device and production variability at the start of a resumed sweep.

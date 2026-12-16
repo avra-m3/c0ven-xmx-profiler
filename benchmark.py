@@ -1,10 +1,11 @@
 """Build a kernel timing driver or run a paired search followed by an independent confirmation."""
 
 import argparse
+import json
 from pathlib import Path
 from subprocess import CalledProcessError
 
-from profiler import ranking, report, timing
+from profiler import ranking, regimes, report, timing
 from profiler.offline import _write
 from profiler.registry import KERNELS
 from profiler.spec import candidates
@@ -25,6 +26,52 @@ def _coverage(manifest: dict, first: list[dict]) -> dict:
     }
 
 
+def _regime_trial(args: argparse.Namespace, run: Path, manifest: dict, baseline: dict, spec: dict) -> None:
+    completed = {}
+
+    def measure(phase: str, trial: str, selected: set[str] | None = None) -> tuple[list[dict], list[dict]]:
+        workloads = spec["suites"][phase]
+        raw = timing.measure(
+            run, args.launcher.resolve(), args.timeout, args.rounds, trial, selected, args.resume, phase=phase
+        )
+        scope = measured_scope(KERNELS[manifest["kernel"]], manifest, raw[0]["device"])
+        if completed and completed["scope"] != scope:
+            raise ValueError("holdout environment changed")
+        completed["scope"] = scope
+        ranked = ranking.rank(raw, workloads)
+        regimes.paired_evidence(ranked, raw, baseline["id"])
+        for row in ranked:
+            for k in ("speedup", "noise", "flagged", "promising"):
+                del row[k]
+        ranked.sort(key=lambda r: r["id"])
+        folder = run / "trials" / trial
+        _write(folder / "ranking.json", {"phase": phase, "scope": scope, "rows": ranked, "workloads": workloads})
+        report.export(folder)
+        return raw, ranked
+
+    raw, first = measure("exploration", args.trial)
+    explore, unseen = (spec["suites"][phase] for phase in ("exploration", "holdout"))
+    shortlist = regimes.retain(first, baseline["id"], explore, args.confirm)
+    holdout = []
+    if shortlist:
+        _, holdout = measure("holdout", args.trial + "_holdout", set(shortlist))
+    decisions = regimes.decide(first, holdout, baseline["id"], explore, unseen)
+    winners = {d["winner"] for d in decisions if d["winner"]}
+    decision = {
+        "scope": completed["scope"],
+        "production": baseline["id"],
+        "suite": "regimes",
+        "hardware": spec["hardware"],
+        "repeated": shortlist,
+        "coverage_gaps": spec["suites"]["coverage_gaps"],
+        "coverage": _coverage(manifest, raw),
+        "regimes": decisions,
+        "search_edges": ranking.search_edges(first, winners),
+    }
+    _write(run / "trials" / args.trial / "decision.json", decision)
+    print(f"{len(winners)} candidate schedules confirmed locally; no cross-regime nominee")
+
+
 def _main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("build", "measure"))
@@ -38,11 +85,19 @@ def _main() -> int:
     parser.add_argument("--timeout", default=180, type=int, help="seconds per admitted process")
     parser.add_argument("--resume", action="store_true", help="reuse matching completed pairs after interruption")
     parser.add_argument("--weights", type=float, nargs="+", help="one positive frequency per workload in adapter order")
+    parser.add_argument("--regimes", action="store_true", help="build with disjoint hardware-relative timing suites")
+    parser.add_argument("--l2-bytes", type=int, help="target L2 capacity in bytes for a regime build")
+    parser.add_argument("--parallel-groups", type=int, help="estimated independent work-groups for a regime build")
     args = parser.parse_args()
     run = args.run.resolve()
     try:
+        hardware = None
+        if args.regimes or args.l2_bytes is not None or args.parallel_groups is not None:
+            if args.action != "build" or not args.regimes or args.l2_bytes is None or args.parallel_groups is None:
+                parser.error("use --regimes --l2-bytes and --parallel-groups together with build")
+            hardware = regimes.HardwareEnvelope(args.l2_bytes, args.parallel_groups)
         if args.action == "build":
-            timing.build(run)
+            timing.build(run, hardware)
             return 0
         if not args.launcher or args.confirm < 1 or args.timeout < 1:
             parser.error("measure requires --launcher, positive --timeout and positive --confirm")
@@ -51,6 +106,12 @@ def _main() -> int:
         folder = run / "trials" / args.trial
         if (folder / "decision.json").exists():
             parser.error("trial complete; choose another --trial")
+        spec = json.loads((run / "timing.json").read_text())
+        if "hardware" in spec:
+            if args.weights is not None:
+                parser.error("regime timing does not accept --weights")
+            _regime_trial(args, run, manifest, baseline, spec)
+            return 0
         first = timing.measure(
             run, launcher, args.timeout, args.rounds, args.trial, resume=args.resume, weights=args.weights
         )

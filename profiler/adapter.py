@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from profiler.offline import _digest
+from profiler.regimes import RegimeAdapter
 from profiler.spec import Kernel, Schedule, candidates
 
 
@@ -30,6 +31,7 @@ class Adapter:
     check_arguments encodes any schedule-dependent launch arguments for the check.
     comparison_supported tests whether a schedule can launch from production host
     code in a staged comparison. None allows all schedules.
+    regimes optionally provides hardware-relative timing suites and a driver.
     worker is an optional served comparison script. estimate models a workload in FLOPs
     and bytes for optional roofline analysis. Callbacks raise ValueError
     on incompatible input and propagate file errors.
@@ -48,6 +50,7 @@ class Adapter:
     estimate: Callable[[dict], Work] | None = None
     check_arguments: Callable[[Schedule], list[str]] | None = None
     comparison_supported: Callable[[Schedule], bool] | None = None
+    regimes: RegimeAdapter | None = None
 
     def fingerprint(self) -> str:
         """Hash this adapter's source inputs, including templates. Raise OSError if absent."""

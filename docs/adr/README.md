@@ -11,3 +11,4 @@ Each record covers one decision. To change one, add a record and link the two.
 - [0007: scope schedule reuse to the evidence](0007-tuning-scope.md)
 - [0008: register trusted kernel families](0008-kernel-families.md)
 - [0009: measure reference rates on the timing device](0009-reference-rates.md)
+- [0010: rank schedules within execution regimes](0010-regime-timing.md)

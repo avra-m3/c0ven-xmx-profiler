@@ -1,8 +1,10 @@
 """Dense FP16 and BF16 products with production tile geometries and output modes."""
 
+from functools import partial
 from pathlib import Path
 
 from profiler.kernels import work
+from profiler.kernels.dense_regimes import dense_suites
 from profiler.kernels.native import Native, native
 
 
@@ -34,6 +36,9 @@ def _dense(bf: bool, tm: int = 8, tn: int = 2, sg: int = 4) -> Native:
         ],
         objects=("core/tests/CMakeFiles/gemm_test.dir/gemm_test.cpp.o",),
         family=Path(__file__),
+        regimes=partial(dense_suites, mstep=tm * 8, nstep=tn * 16 * sg),
+        regime_sources=(Path(__file__).with_name("dense_regimes.py"),),
+        transfer_axes=("tokens", "rows", "k"),
         estimate=lambda shape: work.dense(shape, kind),
         defines=(
             f"#define USE_BF16 {int(bf)}\n"

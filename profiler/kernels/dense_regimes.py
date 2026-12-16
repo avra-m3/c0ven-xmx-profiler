@@ -1,0 +1,92 @@
+"""Generate legal dense GEMMs from the baseline tile and a hardware envelope."""
+
+from math import isqrt
+
+from profiler.regimes import HardwareEnvelope
+
+_CAP = 256 << 20
+_RING_LIMIT = 63
+_POLICIES = ("hot", "streaming", "shared-operand")
+
+
+def _align(n: int, step: int, ceiling: int) -> int:
+    return max(step, min(ceiling, n // step * step))
+
+
+def _geometries(hw: HardwareEnvelope, mstep: int, nstep: int, holdout: bool) -> dict:
+    p = hw.parallel_groups
+    root = isqrt(p)
+    scales = {
+        "small-grid": (mstep // (3 if holdout else 4), nstep * max(1, root // 2), hw.l2_bytes // 8),
+        "many-tiles": (mstep * root * 2, nstep * root, hw.l2_bytes // 2),
+        "wide-weights": (mstep * 2 + mstep // 4, nstep * p // 2, hw.l2_bytes * 2),
+        "partial-tiles": (mstep * root + mstep // 2, nstep * root + nstep // 2, hw.l2_bytes),
+    }
+    result = {}
+    for name, (m, n, target_weight) in scales.items():
+        if holdout:
+            m += mstep // 8
+            n += 16
+            target_weight = target_weight * 5 // 4
+        n = min(n, 8192)
+        m = min(m, 8192)
+        k = _align(target_weight // (2 * n), 32, 8192)
+        result[name] = {
+            "tokens": m,
+            "rows": n,
+            "k": k,
+            "band": 4 if name == "wide-weights" else 0,
+            "mode": 0,
+            "half": 0,
+        }
+    return result
+
+
+def dense_suites(hw: HardwareEnvelope, mstep: int, nstep: int) -> dict:
+    """Return disjoint dense timing cases relative to L2 bytes and reference grid size.
+
+    mstep and nstep are baseline tokens and output columns per group (positive
+    multiples of 8 and 16). Excluded workloads expose a coverage gap.
+    """
+    if mstep < 8 or nstep < 16 or mstep % 8 or nstep % 16:
+        raise ValueError("invalid reference tile")
+    gaps = []
+    suites = {"coverage_gaps": gaps}
+    for phase in ("exploration", "holdout"):
+        cases = _geometries(hw, mstep, nstep, phase == "holdout")
+        rows = []
+        for regime, shape in cases.items():
+            m, n, k = (shape[x] for x in ("tokens", "rows", "k"))
+            w, x, y = 2 * n * k, 2 * m * k, 4 * m * n
+            for policy in _POLICIES:
+                rotate = (w + x + y) if policy == "streaming" else (x + y)
+                # Keep the per-arm traversal independent of the repeating ABBA order.
+                crossing = 2 * hw.l2_bytes // rotate + 1
+                slots = 1 if policy == "hot" else max(3, crossing | 1)
+                size = w + x + y if policy == "hot" else (w if policy == "shared-operand" else 0) + slots * rotate
+                if slots > _RING_LIMIT or size > _CAP:
+                    gaps.append(
+                        {
+                            "phase": phase,
+                            "regime": regime,
+                            "residency": policy,
+                            "reason": "ring exceeds fixture budget",
+                            "minimum_slots": slots,
+                            "bytes": size,
+                        }
+                    )
+                    continue
+                rows.append(
+                    {
+                        **shape,
+                        "weight": 1,
+                        "regime": regime,
+                        "residency": policy,
+                        "ring_slots": slots,
+                        "working_set_bytes": size,
+                        "reference_groups": ((m + mstep - 1) // mstep) * ((n + nstep - 1) // nstep),
+                        "weight_bytes": w,
+                    }
+                )
+        suites[phase] = rows
+    return suites

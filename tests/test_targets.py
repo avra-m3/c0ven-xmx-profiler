@@ -126,6 +126,7 @@ class Targets(unittest.TestCase):
                 r["isa"]["through_eot_sha256"] = "same"
             self.enterContext(patch("sys.argv", ["benchmark.py", "measure", tmp, "--launcher", "example"]))
             self.enterContext(patch("benchmark.timing._baseline", return_value=(self.manifest, rows[0], root)))
+            (root / "timing.json").write_text("{}")
             self.enterContext(patch("benchmark.timing.measure", return_value=reports))
             self.assertEqual(benchmark._main(), 0)
             result = json.loads((folder / "decision.json").read_text())

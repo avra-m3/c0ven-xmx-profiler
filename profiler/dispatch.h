@@ -7,6 +7,7 @@
 #include <functional>
 #include <cstdio>
 #include <stdexcept>
+#include <span>
 
 #include "ze/ze.h"
 
@@ -32,17 +33,25 @@ inline void device(ze::Runtime &rt) {
   }
 }
 
-inline void measure(ze::Runtime &rt, ze::List &base, ze::List &candidate, ze::EventPool &events,
-                    unsigned workload, unsigned rounds, const std::function<void()> &restore = {}) {
+// Each pre-recorded pair targets one buffer set. Sample preparation is outside either timestamp.
+inline void measure_ring(ze::Runtime &rt, std::span<ze::List *const> base, std::span<ze::List *const> candidate,
+                         ze::EventPool &events, unsigned workload, unsigned rounds,
+                         const std::function<void()> &restore = {},
+                         const std::function<void(unsigned)> &prepare = {}) {
+  if (base.empty() || base.size() != candidate.size()) throw std::runtime_error("invalid timing ring");
   ze_device_properties_t props = {ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES_1_2};
   ZE_CHECK(zeDeviceGetProperties(rt.cards()[0].device, &props));
   const unsigned bits = props.kernelTimestampValidBits;
   if (!bits || !props.timerResolution) throw std::runtime_error("missing timestamp information");
   const uint64_t mask = bits >= 64 ? ~0ull : ((1ull << bits) - 1);
   using clock = std::chrono::steady_clock;
-  for (unsigned round = 0; round < rounds + 2; ++round) {
+  const unsigned warm = std::max(2u, unsigned(base.size()));
+  unsigned next = 0;
+  for (unsigned round = 0; round < rounds + warm; ++round) {
     for (unsigned arm : {0u, 1u, 1u, 0u}) {
-      auto &list = arm ? candidate : base;
+      const unsigned slot = next++ % base.size();
+      auto &list = *(arm ? candidate : base)[slot];
+      if (prepare) prepare(slot);
       if (restore) restore();
       ZE_CHECK(zeEventHostReset(events[arm]));
       auto start = clock::now();
@@ -53,12 +62,18 @@ inline void measure(ze::Runtime &rt, ze::List &base, ze::List &candidate, ze::Ev
       ZE_CHECK(zeEventQueryKernelTimestamp(events[arm], &ts));
       const auto ticks = (ts.global.kernelEnd - ts.global.kernelStart) & mask;
       if (!ticks) throw std::runtime_error("empty kernel timestamp");
-      if (round < 2) continue;
+      if (round < warm) continue;
       double gpu = 1e9 * ticks / props.timerResolution;
       double host = std::chrono::duration<double, std::nano>(submitted - start).count();
-      std::printf("SAMPLE %u %u %u %.3f %.3f\n", workload, round - 2, arm, gpu, host);
+      std::printf("SAMPLE %u %u %u %.3f %.3f\n", workload, round - warm, arm, gpu, host);
     }
   }
   std::fflush(stdout);
+}
+
+inline void measure(ze::Runtime &rt, ze::List &base, ze::List &candidate, ze::EventPool &events,
+                    unsigned workload, unsigned rounds, const std::function<void()> &restore = {}) {
+  ze::List *a[] = {&base}, *b[] = {&candidate};
+  measure_ring(rt, a, b, events, workload, rounds, restore);
 }
 }  // namespace profile

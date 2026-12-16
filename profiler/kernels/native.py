@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 
 from profiler.adapter import Adapter, Work
+from profiler.regimes import HardwareEnvelope, RegimeAdapter
 from profiler.spec import Kernel, Schedule
 
 _HERE = Path(__file__).parent
@@ -24,7 +25,8 @@ class Native:
     ordered integer arguments. objects lists host targets, family the provider
     file and extra_sources the additional C++ paths relative to core/tests.
     factors lists permitted loop policies and expansions.
-    estimate supplies logical work per shape.
+    estimate supplies logical work per shape. regimes generates optional timing suites.
+    regime_sources invalidate saved proofs when changed; transfer_axes names continuous dimensions.
     prefix and suffix guard the change in shared device source. defines supplies fixture-only macros.
     """
 
@@ -43,6 +45,9 @@ class Native:
     prefix: str = ""
     suffix: str = ""
     defines: str = ""
+    regimes: Callable[[HardwareEnvelope], dict] | None = None
+    regime_sources: tuple[Path, ...] = ()
+    transfer_axes: tuple[str, ...] = ()
     factors: tuple[int, ...] = (0, 1, 2, 4, 6, 8)
 
 
@@ -108,6 +113,22 @@ def _render(spec: Native, ip: str = "") -> str:
     )
 
 
+def _render_regimes(spec: Native, suites: dict) -> str:
+    def cases(phase: str) -> str:
+        fields = (*spec.shapes[0], "ring_slots", "residency")
+        policy = {"hot": 0, "streaming": 1, "shared-operand": 2}
+        return ", ".join(
+            "{" + ",".join(str(policy[case[k]] if k == "residency" else case[k]) for k in fields) + "}"
+            for case in suites[phase]
+        )
+
+    return (
+        "#define PROFILE_REGIMES\n"
+        f"#define EXPLORE_CASES {cases('exploration')}\n"
+        f"#define HOLDOUT_CASES {cases('holdout')}\n" + _render(spec)
+    )
+
+
 def _configure(spec: Native, src: Path, ip: str, control: bool) -> None:
     if control:
         _rewrite(src / spec.cl, *spec.damage)
@@ -166,6 +187,9 @@ def native(spec: Native) -> Adapter:
         workloads=[{**shape, "weight": 1} for shape in spec.shapes],
         source=lambda _: _render(spec),
         arguments=lambda _, rounds: [str(rounds)],
-        sources=(Path(__file__), spec.family, _DRIVER, _DISPATCH, spec.fixture),
+        sources=(Path(__file__), spec.family, _DRIVER, _DISPATCH, spec.fixture, *spec.regime_sources),
+        regimes=RegimeAdapter(spec.regimes, partial(_render_regimes, spec), spec.transfer_axes)
+        if spec.regimes
+        else None,
         extra_sources=spec.extra_sources,
     )
