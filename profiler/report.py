@@ -16,14 +16,21 @@ def export(folder: Path) -> None:
         writer = None
         for position, row in enumerate(result["rows"], 1):
             for index, (case, workload) in enumerate(zip(row["cases"], result["workloads"], strict=True)):
+                aggregate = (
+                    {}
+                    if "phase" in result
+                    else {
+                        "aggregate_rank": position,
+                        "aggregate_speedup": row["speedup"],
+                        "aggregate_noise": row["noise"],
+                        "flagged": row["flagged"],
+                        "promising": row["promising"],
+                    }
+                )
                 record = {
-                    "aggregate_rank": position,
+                    **aggregate,
                     "id": row["id"],
                     **row["parameters"],
-                    "aggregate_speedup": row["speedup"],
-                    "aggregate_noise": row["noise"],
-                    "flagged": row["flagged"],
-                    "promising": row["promising"],
                     "workload": index,
                     **workload,
                     **case,

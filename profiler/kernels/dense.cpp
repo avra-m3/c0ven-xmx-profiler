@@ -1,11 +1,18 @@
-struct Shape { unsigned tokens, rows, k, band, mode, half; };
+struct Shape {
+  unsigned tokens, rows, k, band, mode, half;
+#ifdef PROFILE_REGIMES
+  unsigned ring_slots, residency;
+#endif
+};
 
+#ifndef PROFILE_REGIMES
 static float decode(uint16_t v) {
   return USE_BF16 ? std::bit_cast<float>(uint32_t(v) << 16) : ggml_fp16_to_fp32(v);
 }
+#endif
 
 bool run_case(Fixture &f, Shape s) {
-  const auto [m, n, k, band, mode, half] = s;
+  const auto m = s.tokens, n = s.rows, k = s.k, band = s.band, mode = s.mode, half = s.half;
   std::normal_distribution<float> normal(0, 0.1f);
   std::vector<uint16_t> w(n*k), x(m*k);
   for (auto *matrix : {&w, &x})
@@ -20,6 +27,21 @@ bool run_case(Fixture &f, Shape s) {
   std::vector<uint16_t> h(m*n + 32, 0x7e00);
   auto *out = half ? reinterpret_cast<float *>(f.upload(h)) : f.upload(y);
   uint16_t *peer = nullptr;
+#ifdef PROFILE_REGIMES
+  std::vector<uint16_t *> wring{weights}, xring{input};
+  std::vector<float *> yring{out};
+  for (unsigned i = 1; i < s.ring_slots; ++i) {
+    wring.push_back(s.residency == 1 ? f.upload(w) : weights);
+    xring.push_back(f.upload(x));
+    yring.push_back(half ? reinterpret_cast<float *>(f.upload(h)) : f.upload(y));
+  }
+  f.tiled_ring(n, m, {TILE_N, TILE_M, LOCAL_SIZE}, s.ring_slots,
+      [&](ze::List &list, ze_kernel_handle_t kernel, Tile grid, ze_event_handle_t event, unsigned i) {
+        list.launch(kernel, {wring[i], n, k, k, xring[i], k, tokens, yring[i], n, half, mode, 1.0f, peer, band, 0u, 0u},
+                    grid.columns, grid.rows, 1, grid.local, 1, 1, event);
+      });
+  return true;
+#else
   f.tiled({weights, n, k, k, input, k, tokens, out, n, half, mode, 1.0f, peer, band, 0u, 0u},
         n, m, {TILE_N, TILE_M, LOCAL_SIZE});
   if (f.rounds) return true;
@@ -40,4 +62,5 @@ bool run_case(Fixture &f, Shape s) {
       error.add(dot, y[r*n+c]);
     }
   return error.within(2e-3) && std::all_of(y.end()-32, y.end(), [](float v) { return std::isnan(v); });
+#endif
 }

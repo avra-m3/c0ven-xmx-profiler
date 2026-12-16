@@ -260,6 +260,43 @@ After interruption, repeat the command with `--resume` in the same environment. 
 the production self-comparison and checks the device and driver before accepting saved pairs. A new
 experiment needs a new trial name. Keep timing logs private.
 
+
+### Measure across execution regimes
+
+Dense FP16 and BF16 adapters, including their tile searches, have an opt-in regime suite. Run the
+same offline and numerical checks, then build a different timing driver:
+
+```sh
+python3 benchmark.py build /out/run --regimes --l2-bytes 16777216 --parallel-groups 128
+python3 benchmark.py measure /out/run --launcher /path/to/launcher --trial regimes
+```
+
+Supply the target's L2 capacity and an estimated independent work-group budget. The numbers above
+are illustrative inputs. They size the workload grid and buffer sets; they are not measurements
+of achieved occupancy or cache behaviour. Other adapters reject `--regimes` until they implement
+a regime suite. Omit these build options for the legacy timing workload. The selected driver
+and both case lists are recorded in `timing.json`.
+
+The timing shapes are separate from the numerical checks and from any model's tensor sizes.
+Small grids, many tiles, wide weight matrices and partial tiles exercise different reuse and
+parallelism. For each shape the driver times repeated buffers, rotating input and output buffers,
+and a shared weight operand with rotating activations and outputs. Rotating sets have more than
+twice the declared L2 capacity in logical bytes. This does not guarantee a cache miss or residency.
+`coverage_gaps` lists buffer sets outside the allocation budget and weight footprints clipped by
+dimension limits. A wide-weights case is omitted if its weights fit within the declared L2.
+
+`--confirm` limits survivors per regime and residency, not across the full suite. A survivor must
+beat its paired baseline in every recorded ABBA block after the noise allowance, including the
+observed baseline self-comparison drift. These ranges describe the measured blocks and are not
+confidence intervals. The holdout driver uses disjoint shapes and writes `<trial>_holdout` if any
+alternatives qualify. Holdout confirms or rejects each group's shortlist in exploration order.
+Timing a schedule for one group does not make it eligible in another. A null local winner is inconclusive;
+keep the baseline for that regime. Results have no global nominee and do not accept `--weights`.
+`decision.json` lists local decisions and missing coverage. Measured wins are scoped to the
+tested cases, device and build. They are not evidence of a served speedup.
+
+See [ADR-0010](docs/adr/0010-regime-timing.md) for the distinction from fixed-shape timing.
+
 ## Measure performance limits
 
 Build from a screened run in the engine image. After the numerical checks, measure under the same
@@ -382,4 +419,6 @@ check and benchmark it needs. See [attention](profiler/kernels/attention_family.
 Include all fixture and generator files in `sources`. Supply `estimate` for roofline reports. A family without a served worker stops at the
 built comparison if the engine supports its launch. Supply `comparison_supported` to reject schedules
 that need a host launch change the adapter does not apply. Only trusted in-tree modules load.
-See [ADR-0008](docs/adr/0008-kernel-families.md).
+See [ADR-0008](docs/adr/0008-kernel-families.md). For regime timing, provide an optional
+`RegimeAdapter` with shape axes, a generator, and a driver that handles the two timing phases.
+Each phase uses its own shape coordinates, disjoint from the other phase and the numerical fixtures.
