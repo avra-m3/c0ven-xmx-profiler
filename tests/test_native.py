@@ -66,6 +66,22 @@ class Native(unittest.TestCase):
         for k, v in (("simd_size", 8), ("dpas_sites", 0), ("grf_count", None), ("private_size", 4), ("spill_size", 8)):
             self.assertTrue(screen({}, {**info, k: v}))
 
+    def test_decode_variants(self):
+        entries = [a for a in ADAPTERS.values() if a.kernel.entry in ("mv_xmx_bf16", "hc_up_mix_xmx")]
+        self.assertEqual(len(entries), 8)
+        for a in entries:
+            limit = 8 if a.kernel.module.endswith("_r8") else 16
+            self.assertEqual(max(w["tokens"] for w in a.workloads), limit)
+            self.assertIn(1, {w["tokens"] for w in a.workloads})
+        a = ADAPTERS["common-r8-mv-xmx-bf16"]
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp) / "kernels/common.cl"
+            file.parent.mkdir()
+            file.write_text("  for (uint k = k0; k < k0 + kc; k += 16) { compute(); }")
+            a.kernel.apply(Path(tmp), {"unroll": 2})
+            self.assertIn("if (!(k < k0 + kc)) break;", file.read_text())
+            self.assertIn("#if STEP_ROWS == 8", file.read_text())
+
     def test_dense_precision_is_local_to_default_tile(self):
         for kind, guard in (("bf16", "&& defined(BF16)"), ("f16", "&& !defined(BF16)")):
             a = ADAPTERS["gemm-" + kind]

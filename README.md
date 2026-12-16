@@ -56,6 +56,13 @@ precision and checks transposed keys and decay factors. Timing covers preparatio
 reference uses unpadded dimensions for softmax and the value product. The controls negate the score,
 beta or output respectively.
 
+[Decode shapes](profiler/kernels/decode_family.py) cover eight- and sixteen-row builds.
+Use `common-mv-xmx-bf16` or `common-r8-mv-xmx-bf16` for split K, partial rows and post-activation
+outputs. For fused stream mixing append `-hc-up-mix-xmx` to `qwen4-35b`, `qwen4exp` or
+`qwen4exp-e256`, with optional `-r8` before the suffix. Replace hyphens in the prefix with
+underscores for the native module. The check compares float outputs to double-precision products,
+then checks BF16 rounding and the fused output's quantised values and scales.
+
 [Dense shapes](profiler/kernels/dense_family.py) cover partial tiles, banded traversal,
 float and half outputs, SiLU and sigmoid.
 The reference takes a double-precision dot product of the rounded inputs. The change applies to the
