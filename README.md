@@ -386,6 +386,13 @@ engine revision. Each shape names its starting position, active rows, recorded b
 A null winner means keep production for that shape. Results cover the tested schedules and environment.
 Start a new search for another model or driver. Older trials without a scope cannot supply comparisons.
 
+## Check advice on another workload
+
+Export a completed regime trial with `transfer.py export`. Query its scoped
+advice with `recommend` or measure its coverage, hit rate and regret on
+independent trace samples with `validate`. The trace does not train the model or
+change engine dispatch. See [independent trace validation](docs/transfer.md).
+
 ## Prepare a model comparison
 
 Use the same production Git clone and the completed trial. Preparation reads committed files and
@@ -441,6 +448,7 @@ does not replace the engine's release checks.
 
 - [Architecture decisions](docs/adr/README.md): project boundaries, layout and screening rules.
 - [Working rules](AGENTS.md): changes, publication and writing.
+- [Independent trace validation](docs/transfer.md): scoped advisory models, trace format and validation metrics.
 
 Run the host tests with `python3 -m unittest discover -s tests -v`. CI also checks formatting and lint
 with Ruff 0.17.0.
@@ -459,3 +467,7 @@ Each phase uses its own shape coordinates, disjoint from the other phase and the
 
 Declare the fields that must stay fixed for crossover brackets if the shape axes and residency
 do not describe the whole case. Keep synthetic producer work outside consumer timestamps.
+
+A regime family's `transfer_axes` lists numeric workload dimensions that can
+vary within the measured bounds for the advisory model. Keep layout switches
+and execution controls out of this list so advice matches them exactly.

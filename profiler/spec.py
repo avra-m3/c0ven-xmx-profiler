@@ -33,6 +33,15 @@ class Kernel:
     screen: Callable[[Schedule, dict], list[str]]
 
 
+def schedule_id(kernel_name: str, parameters: Schedule) -> str:
+    """Return the stable ID of integer parameters for a named kernel.
+
+    This is an identity, not a legality check. Parameters must be JSON-serializable.
+    """
+    key = json.dumps([kernel_name, parameters], sort_keys=True, separators=(",", ":"))
+    return sha256(key.encode()).hexdigest()[:24]
+
+
 def candidates(kernel: Kernel, explicit: list[Schedule] | None = None) -> Iterator[dict]:
     """Yield distinct schedules with stable IDs, baseline first, including invalid rows.
 
@@ -53,13 +62,13 @@ def candidates(kernel: Kernel, explicit: list[Schedule] | None = None) -> Iterat
             or any(type(v) is not int for v in params.values())
         ):
             raise ValueError(f"expected integer fields: {', '.join(axes)}")
-        key = json.dumps([kernel.name, params], sort_keys=True, separators=(",", ":"))
+        key = tuple(sorted(params.items()))
         if key in seen:
             continue
         seen.add(key)
         reasons = [f"{k}={v} outside {axes[k]}" for k, v in params.items() if v not in axes[k]]
         yield {
-            "id": sha256(key.encode()).hexdigest()[:24],
+            "id": schedule_id(kernel.name, params),
             "parameters": params,
             "baseline": params == kernel.baseline,
             "rejected": reasons or kernel.constraints(params),
