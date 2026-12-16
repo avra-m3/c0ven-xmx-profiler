@@ -14,13 +14,13 @@ python3 tune.py flash-next-attention --plan
 ```
 
 Each line is one JSON object. Qwen4-35B-A3B has 16 query heads and eight slots per KV head.
-Flash-Next has 24 query heads and 16 slots per KV head. Each attention kernel has 27 combinations before filtering:
+Flash-Next has 24 query heads and 16 slots per KV head. Qwen4 has 128 schedules and Flash-Next has 64 before filtering:
 
 | Parameter | Values | Unit |
 | --- | --- | --- |
-| `sg` | 4, 8, 16 | SIMD16 subgroups per work-group |
-| `k` | 2, 4, 8 | 16-dimension K reads per batch |
-| `v` | 1, 2, 4 | 32-dimension V reads per dense batch |
+| `sg` | 2 to 16 by 2 (Qwen4), 4 to 16 by 4 (Flash-Next) | SIMD16 subgroups per work-group |
+| `k` | 2, 4, 8, 16 | 16-dimension K reads per batch |
+| `v` | 1, 2, 4, 8 | 32-dimension V reads per dense batch |
 
 The production schedule comes first, once. To select schedules, pass `--candidates cases.json` to either
 mode. The file holds a JSON array, for example `[{"sg":8,"k":2,"v":4}]`. An empty array selects only
@@ -30,7 +30,8 @@ non-integer values are input errors.
 ## Fixed-launch kernels
 
 These kernels keep the production launch. `unroll` is 0 for the original source, 1 to request no compiler
-unrolling, or 2, 4, 6 or 8 to expand successive iterations with a tail check. Expert products also accept 10, 12 and 16. The compiler may emit the
+unrolling, or 2, 4, 6 or 8 to expand successive iterations with a tail check. Expert products also accept 10, 12 and 16.
+Vision adds 5, 7, 9, 10 and 12. Flash-Next adds a longer index case and a larger image case. The compiler may emit the
 same instructions for different schedules. The screen requires SIMD16, a GRF allocation,
 DPAS and no reported spills or private memory. The check and paired driver use the same seeded
 inputs in device memory. Only the check reads results back for comparison. These families have no
@@ -207,7 +208,8 @@ flags follow the [timing rules](docs/adr/0004-kernel-timing.md). The repeat tria
 A null nominee in `decision.json` means retain production across the workload mix. A shape can still
 have a winner. A shape winner beat production in both trials. The trials do not compare every
 candidate directly with every other candidate. `search_edges` lists winning IDs at the low or high
-end of a parameter varied in the first timed trial. Check rejected schedules and their memory use
+end of a parameter varied in the first timed trial. `compiler_policies` identifies production and
+disabled unrolling separately. Only explicit expansions count towards the numeric bounds. Check rejected schedules and their memory use
 before extending that range. Nomination does not install a kernel.
 
 After interruption, repeat the command with `--resume` in the same environment. The profiler repeats

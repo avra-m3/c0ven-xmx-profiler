@@ -24,7 +24,7 @@ struct Case {
 int main(int argc, char **argv) {
   if (argc < 9 || (argc - 5) % 4) return 2;
   const uint32_t candidate_sg = std::stoul(argv[3]), rounds = std::stoul(argv[4]);
-  if ((candidate_sg != 4 && candidate_sg != 8 && candidate_sg != 16) || rounds < 3 || rounds > 100) return 2;
+  if (!candidate_sg || candidate_sg > 16 || candidate_sg % (Q_ATT_SLOTS / 4) || rounds < 3 || rounds > 100) return 2;
   ze::Runtime rt;
   constexpr uint32_t card = 0;
   ze::Library baseline(rt, argv[1]), candidate(rt, argv[2]);

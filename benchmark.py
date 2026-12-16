@@ -71,6 +71,11 @@ def _main() -> int:
             "repeated": top,
             "nominee": winner,
             "shapes": shapes,
+            "compiler_policies": {
+                r["id"]: ("production" if r["parameters"]["unroll"] == 0 else "disable-unroll")
+                for r in ranked
+                if r["parameters"].get("unroll") in (0, 1)
+            },
             "search_edges": ranking.search_edges(ranked, winners),
         }
         if top:

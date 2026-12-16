@@ -67,8 +67,10 @@ class Targets(unittest.TestCase):
                 self.assertNotIn(other.module, driver)
 
     def test_search_edges_only_count_varied_timed_parameters(self):
-        rows = [{"id": str(i), "parameters": {"sg": 4, "unroll": i}} for i in (0, 2, 6)]
-        self.assertEqual(ranking.search_edges(rows, {"2", "6"}), {"6": {"unroll": "high"}})
+        rows = [{"id": str(i), "parameters": {"sg": 4, "unroll": i}} for i in (0, 1, 2, 6)]
+        self.assertEqual(
+            ranking.search_edges(rows, {"0", "1", "2", "6"}), {"2": {"unroll": "low"}, "6": {"unroll": "high"}}
+        )
         self.assertEqual(ranking.search_edges(rows[:1], {"0"}), {})
 
     def test_timing_exports_hints_without_model_evidence(self):

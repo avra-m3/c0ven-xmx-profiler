@@ -100,7 +100,7 @@ def _spec(name: str, model: str, module: str, slots: int) -> Attention:
             f"core/CMakeFiles/engine_core.dir/models/{model}/prompt.cpp.o",
             "core/tests/CMakeFiles/attn_test.dir/attn_test.cpp.o",
         ),
-        axes={"sg": (4, 8, 16), "k": (2, 4, 8), "v": (1, 2, 4)},
+        axes={"sg": tuple(range(slots // 4, 17, slots // 4)), "k": (2, 4, 8, 16), "v": (1, 2, 4, 8)},
         baseline={"sg": 16, "k": 4, "v": 2},
         constraints=partial(_constraints, 2 * slots // 8),
         apply=partial(_apply, model),

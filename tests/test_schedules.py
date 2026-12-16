@@ -11,8 +11,8 @@ from profiler.spec import candidates
 class Schedules(unittest.TestCase):
     def test_grid(self):
         rows = list(candidates(SPEC))
-        self.assertEqual(len(rows), 27)
-        self.assertEqual(len({r["id"] for r in rows}), 27)
+        self.assertEqual(len(rows), 64)
+        self.assertEqual(len({r["id"] for r in rows}), 64)
         self.assertTrue(rows[0]["baseline"])
         self.assertEqual(sum(r["baseline"] for r in rows), 1)
         self.assertFalse(any(r["rejected"] for r in rows))
@@ -26,8 +26,8 @@ class Schedules(unittest.TestCase):
     def test_constraints_preserve_invalid_rows(self):
         spec = replace(SPEC, axes={**SPEC.axes, "sg": (2, 16)})
         rows = list(candidates(spec))
-        self.assertEqual(len(rows), 18)
-        self.assertEqual(sum(bool(r["rejected"]) for r in rows), 9)
+        self.assertEqual(len(rows), 32)
+        self.assertEqual(sum(bool(r["rejected"]) for r in rows), 16)
         self.assertIn("whole rows", rows[1]["rejected"][0])
         bad = list(candidates(SPEC, [{"sg": 8, "v": 0, "k": 0}]))
         self.assertEqual(len(bad[1]["rejected"]), 2)
@@ -40,7 +40,7 @@ class Schedules(unittest.TestCase):
     def test_distinct_grids(self):
         flash = {r["id"] for r in candidates(SPEC)}
         qwen = {r["id"] for r in candidates(QWEN4) if not r["rejected"]}
-        self.assertEqual(len(qwen), 27)
+        self.assertEqual(len(qwen), 128)
         self.assertFalse(flash & qwen)
         self.assertIn("/qwen4/prompt.cpp.o", QWEN4.objects[0])
         self.assertFalse(QWEN4.constraints({**QWEN4.baseline, "sg": 2}))
