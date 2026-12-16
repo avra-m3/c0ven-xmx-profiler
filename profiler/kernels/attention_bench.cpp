@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
     auto number = [&](int j) { return static_cast<uint32_t>(std::stoul(argv[i + j])); };
     Case cs{number(0), number(1), number(2), number(3)};
     const uint32_t n = cs.n;
-    if (cs.pos0 > 32768 || n <= PROMPT_SHORT_RUN || n > cs.bucket || cs.bucket > 4352 ||
+    if (n <= PROMPT_SHORT_RUN || n > cs.bucket || cs.bucket > 4352 || cs.pos0 > 1048576u - n ||
         (cs.cards != 1 && cs.cards != 2)) return 2;
     std::mt19937 rng(5);
     std::normal_distribution<float> normal(0.0f, 1.0f);

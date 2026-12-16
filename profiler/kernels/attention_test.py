@@ -8,16 +8,20 @@ MODULES = (FLASH.module, QWEN4.module)
 CASES = 12
 
 
-def configure(src: Path, ip: str, control: bool, spec: Attention) -> None:
+def configure(src: Path, ip: str, control: bool, spec: Attention, *, long_context: bool = False) -> None:
     """Add a private check target in src for native IP ip. Fail on source drift.
 
-    control reverses the sign of the selected spec's output. The reference is unchanged.
+    control negates the selected output. long_context adds a two-card case ending at 1,048,576 tokens.
     """
     if control:
         kernel = src / "kernels/models" / spec.model / "prompt_attn.cl"
         kernel.write_text(_change(kernel.read_text(), "convert_half(ov[m] /", "convert_half(-ov[m] /"))
     tests = src / "core/tests"
     original = (tests / "attn_test.cpp").read_text()
+    if long_context:
+        heads = 16 if spec == QWEN4 else 24
+        last = "Case{1000, true, 2, 16u}"
+        original = _change(original, last, last + f", Case{{1048576u - n, false, 2, {heads}u}}")
     guard = f"""
   ze::Library lib(rt);
   if (rt.cards()[0].ip() != "{ip}" || lib.spirv(0)) {{
@@ -35,13 +39,17 @@ add_dependencies(profile_check kernel_qwen4exp_attn kernel_qwen4_35b_attn)
 """)
 
 
-def verdict(code: int, output: str, spec: Attention = FLASH) -> str:
-    """Classify a native test exit and log for spec. Require all cases and both Qwen4 head partitions."""
+def verdict(code: int, output: str, spec: Attention = FLASH, *, long_context: bool = False) -> str:
+    """Classify a native test exit and log for spec. Require the extra final row when long_context is set."""
     lines = output.splitlines()
     cases = [s for s in lines if s.startswith("p_attn_xmx, ") and ": max error " in s]
+    if long_context:
+        heads = 8 if spec == QWEN4 else 12
+        if not any(s.startswith(f"p_attn_xmx, {heads} query heads,") and "-1048575:" in s for s in cases):
+            return "DEVICE_FAILURE"
     if spec == QWEN4:
         selected = [s for s in cases if s.startswith(("p_attn_xmx, 8 query heads,", "p_attn_xmx, 16 query heads,"))]
-        if len(selected) != 3 or sum(s.startswith("p_attn_xmx, 16 ") for s in selected) != 1:
+        if len(selected) != 3 + int(long_context) or sum(s.startswith("p_attn_xmx, 16 ") for s in selected) != 1:
             return "DEVICE_FAILURE"
         if code == 1 and not any(s.endswith(" FAIL") for s in selected):
             return "DEVICE_FAILURE"
@@ -50,6 +58,11 @@ def verdict(code: int, output: str, spec: Attention = FLASH) -> str:
         or ("case(s) over tolerance" in output and any(s.endswith(" FAIL") for s in cases))
     ):
         return "NUMERICAL_FAILURE"
-    if code == 0 and "PASS" in lines and len(cases) == CASES and all(s.endswith(" ok") for s in cases):
+    if (
+        code == 0
+        and "PASS" in lines
+        and len(cases) == CASES + int(long_context)
+        and all(s.endswith(" ok") for s in cases)
+    ):
         return "PASS"
     return "DEVICE_FAILURE"

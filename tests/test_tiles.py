@@ -11,7 +11,7 @@ from profiler.spec import candidates
 class Tiles(unittest.TestCase):
     def test_check_and_benchmark_use_same_dimensions(self):
         tiled = [a for a in ADAPTERS.values() if "tile" in a.kernel.axes]
-        self.assertEqual(len(tiled), 82)
+        self.assertEqual(len(tiled), 84)
         for a in tiled:
             self.assertEqual(a.kernel.baseline, {"unroll": 0, "tile": 0})
             launches = set()

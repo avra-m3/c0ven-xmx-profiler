@@ -233,6 +233,26 @@ The [workload matrix](profiler/kernels/attention_timing.py) covers dense, mixed 
 groups and one- and two-card head partitions. The matrix uses the engine's chunk sizes and positions
 for short prompts and prompts up to 32K tokens. It does not time communication between cards.
 
+### Long prompts
+
+Append `-long` to `qwen4-attention`, `flash-next-attention`, or either model's `index-score` or
+`index-score-tiles` name at enumeration and offline build time. Use a fresh run directory and the
+same independent baseline module as the original kernel. For example:
+
+```sh
+python3 tune.py qwen4-attention-long --plan
+python3 tune.py flash-next-index-score-tiles-long --plan
+```
+
+The four timing cases end at 255,000, 524,288, 1,000,000 and 1,048,576 tokens, in that order.
+Each times one card's share of a two-card prompt. Attention processes the last 256 queries against
+the full-length KV buffers with the reference generator's sparse selections. Index scoring processes
+the last 64 queries against the card's pooled keys. The reference checks add a final attention
+chunk or one index row at the largest context. Allow room for the host and device buffers and
+input generation in the launcher's timeout. These adapters have no served worker.
+
+### Rank a trial
+
 All workloads have equal weight by default. Pass `--weights` followed by one positive frequency per
 case in matrix order if observed frequencies are available. `--rounds` sets the number of ABBA blocks
 after warmup. `--confirm` caps the aggregate shortlist. The repeat also includes the fastest qualifying

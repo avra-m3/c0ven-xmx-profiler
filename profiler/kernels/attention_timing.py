@@ -21,9 +21,9 @@ WORKLOADS = [
 ]
 
 
-def arguments(params: dict, rounds: int) -> list[str]:
-    """Encode subgroup count, ABBA rounds and the fixed workload matrix for the harness."""
-    return [str(params["sg"]), str(rounds), *(str(value) for case in _CASES for value in case)]
+def arguments(params: dict, rounds: int, *, cases: tuple = _CASES) -> list[str]:
+    """Encode subgroup count, ABBA rounds and cases (position, rows, bucket, cards) for the harness."""
+    return [str(params["sg"]), str(rounds), *(str(value) for case in cases for value in case)]
 
 
 def source(root: Path, kernel: Attention) -> str:
