@@ -38,6 +38,7 @@ def _geometries(hw: HardwareEnvelope, mstep: int, nstep: int, holdout: bool) -> 
             "band": 4 if name == "wide-weights" else 0,
             "mode": 0,
             "half": 0,
+            "target_weight_bytes": target_weight,
         }
     return result
 
@@ -55,9 +56,24 @@ def dense_suites(hw: HardwareEnvelope, mstep: int, nstep: int) -> dict:
     for phase in ("exploration", "holdout"):
         cases = _geometries(hw, mstep, nstep, phase == "holdout")
         rows = []
-        for regime, shape in cases.items():
+        for regime, requested in cases.items():
+            shape = {k: v for k, v in requested.items() if k != "target_weight_bytes"}
+            target = requested["target_weight_bytes"]
             m, n, k = (shape[x] for x in ("tokens", "rows", "k"))
             w, x, y = 2 * n * k, 2 * m * k, 4 * m * n
+            if abs(w - target) >= 2 * n * 32:
+                gaps.append(
+                    {
+                        "phase": phase,
+                        "regime": regime,
+                        "residency": "all",
+                        "reason": "weight footprint clipped by dimension bounds",
+                        "target_weight_bytes": target,
+                        "actual_weight_bytes": w,
+                    }
+                )
+                if regime == "wide-weights" and w <= hw.l2_bytes:
+                    continue
             for policy in _POLICIES:
                 rotate = (w + x + y) if policy == "streaming" else (x + y)
                 # Keep the per-arm traversal independent of the repeating ABBA order.

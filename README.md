@@ -282,14 +282,15 @@ Small grids, many tiles, wide weight matrices and partial tiles exercise differe
 parallelism. For each shape the driver times repeated buffers, rotating input and output buffers,
 and a shared weight operand with rotating activations and outputs. Rotating sets have more than
 twice the declared L2 capacity in logical bytes. This does not guarantee a cache miss or residency.
-Cases that cannot satisfy the size target within the allocation budget are listed under
-`coverage_gaps`.
+`coverage_gaps` lists buffer sets outside the allocation budget and weight footprints clipped by
+dimension limits. A wide-weights case is omitted if its weights fit within the declared L2.
 
 `--confirm` limits survivors per regime and residency, not across the full suite. A survivor must
 beat its paired baseline in every recorded ABBA block after the noise allowance, including the
 observed baseline self-comparison drift. These ranges describe the measured blocks and are not
 confidence intervals. The holdout driver uses disjoint shapes and writes `<trial>_holdout` if any
-alternatives qualify. A local winner must win in both sets. A null local winner is inconclusive;
+alternatives qualify. Holdout confirms or rejects each group's shortlist in exploration order.
+Timing a schedule for one group does not make it eligible in another. A null local winner is inconclusive;
 keep the baseline for that regime. Results have no global nominee and do not accept `--weights`.
 `decision.json` lists local decisions and missing coverage. Measured wins are scoped to the
 tested cases, device and build. They are not evidence of a served speedup.

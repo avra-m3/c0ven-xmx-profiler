@@ -21,7 +21,8 @@ class Suites(unittest.TestCase):
                 suites = timing._suites(adapter.kernel.name, hw)
                 self.assertEqual(suites, adapter.regimes.generate(hw))
                 for phase in ("exploration", "holdout"):
-                    self.assertEqual(len([r for r in suites[phase] if r["residency"] == "hot"]), 4)
+                    hot = {r["regime"] for r in suites[phase] if r["residency"] == "hot"}
+                    self.assertTrue({"small-grid", "many-tiles", "partial-tiles"} <= hot)
                     for row in suites[phase]:
                         self.assertGreater(row["reference_groups"], 0)
                         self.assertEqual(row["k"] % 32, 0)
@@ -50,6 +51,15 @@ class Suites(unittest.TestCase):
         second = spec.generate(regimes.HardwareEnvelope(16 << 20, 128))["exploration"]
         self.assertGreater(second[0]["reference_groups"], first[0]["reference_groups"])
         self.assertGreater(second[0]["weight_bytes"], first[0]["weight_bytes"])
+
+    def test_footprint_clipping_cannot_stand_in_for_wide_weights(self):
+        suites = timing._suites("gemm-f16-tiles", regimes.HardwareEnvelope(64 << 20, 8))
+        (gap,) = (
+            row for row in suites["coverage_gaps"] if row["phase"] == "exploration" and row["regime"] == "wide-weights"
+        )
+        self.assertEqual(gap["target_weight_bytes"], 128 << 20)
+        self.assertEqual(gap["actual_weight_bytes"], 8 << 20)
+        self.assertFalse(any(row["regime"] == "wide-weights" for row in suites["exploration"]))
 
     def test_unsupported_or_invalid_is_loud(self):
         with self.assertRaisesRegex(ValueError, "no regime timing adapter"):
@@ -86,10 +96,55 @@ class Decisions(unittest.TestCase):
             ],
             work,
         )
-        small, large = regimes.decide(first, holdout, "base", work, work)
+        shortlist = regimes.shortlists(first, "base", work, 1)
+        small, large = regimes.decide(first, holdout, "base", work, work, shortlisted=shortlist)
         self.assertIsNone(small["winner"])
         self.assertEqual(small["holdout"][0]["status"], "regression")
         self.assertEqual(large["winner"], "b")
+
+    def test_holdout_cannot_rerank_or_promote_cross_group_candidates(self):
+        work = [{"weight": 1, "regime": "small", "residency": r} for r in ("hot", "streaming")]
+        first = self._rank(
+            [
+                report("base", [(100, 100)] * 2),
+                report("a", [(140, 100), (80, 100)]),
+                report("b", [(110, 100), (150, 100)]),
+            ],
+            work,
+        )
+        holdout = self._rank(
+            [
+                report("base", [(100, 100)] * 2),
+                report("a", [(108, 100), (82, 100)]),
+                report("b", [(170, 100), (140, 100)]),
+            ],
+            work,
+        )
+        shortlisted = regimes.shortlists(first, "base", work, 1)
+        self.assertEqual(shortlisted, {("small", "hot"): ["a"], ("small", "streaming"): ["b"]})
+        hot, stream = regimes.decide(first, holdout, "base", work, work, shortlisted=shortlisted)
+        self.assertEqual(hot["holdout"][0]["id"], "b")
+        self.assertEqual(hot["winner"], "a")
+        self.assertEqual(stream["winner"], "b")
+        holdout = self._rank(
+            [
+                report("base", [(100, 100)] * 2),
+                report("a", [(98, 100), (82, 100)]),
+                report("b", [(170, 100), (140, 100)]),
+            ],
+            work,
+        )
+        hot, _ = regimes.decide(first, holdout, "base", work, work, shortlisted=shortlisted)
+        self.assertIsNone(hot["winner"])
+
+    def test_holdout_respects_first_qualified_candidate_in_exploration_order(self):
+        work = [{"weight": 1, "regime": "small", "residency": "hot"}]
+        first = self._rank([report("base", [(100, 100)]), report("a", [(140, 100)]), report("b", [(110, 100)])], work)
+        shortlisted = regimes.shortlists(first, "base", work, 2)
+        holdout = self._rank([report("base", [(100, 100)]), report("a", [(108, 100)]), report("b", [(170, 100)])], work)
+        (hot,) = regimes.decide(first, holdout, "base", work, work, shortlisted=shortlisted)
+        self.assertEqual(hot["shortlisted"], ["a", "b"])
+        self.assertEqual(hot["winner"], "a")
 
     def test_requires_every_block_to_beat_observed_baseline_drift(self):
         work = [{"weight": 1, "regime": "short", "residency": "hot"}]
@@ -136,6 +191,8 @@ class Decisions(unittest.TestCase):
             last = root / "trials/search_holdout"
             data = json.loads((first / "decision.json").read_text())
             self.assertEqual(data["regimes"][0]["winner"], "alt")
+            self.assertEqual(data["regimes"][0]["shortlisted"], ["alt"])
+            self.assertEqual(data["confirm_limit"], 3)
             self.assertNotIn("nominee", data)
             self.assertNotIn("aggregate_rank", (last / "ranking.csv").read_text())
             self.assertEqual(json.loads((last / "ranking.json").read_text())["workloads"], suites["holdout"])

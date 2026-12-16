@@ -103,41 +103,63 @@ def _group_scores(rows: list[dict], workloads: list[dict], production: str) -> d
     return scores
 
 
-def retain(ranked: list[dict], production: str, workloads: list[dict], limit: int) -> list[str]:
-    """Select up to limit qualifying candidates per regime and residency, without global pruning.
+def shortlists(
+    ranked: list[dict], production: str, workloads: list[dict], limit: int
+) -> dict[tuple[str, str], list[str]]:
+    """Return ordered exploration qualifiers per regime and residency.
 
-    A candidate qualifies only if every case in the group shows a stable paired win.
-    Returns unique schedule IDs for disjoint holdout; an empty list requests no alternative.
+    limit is the maximum number of candidates for each group. A candidate
+    qualifies only if every case in the group shows a stable paired win.
+    Reject a nonpositive limit.
     """
+    if limit < 1:
+        raise ValueError("confirmation limit must be positive")
     scores = _group_scores(ranked, workloads, production)
-    return list(
-        dict.fromkeys(
-            r["id"] for group_rows in scores.values() for r in [s for s in group_rows if s["status"] == "win"][:limit]
-        )
-    )
+    return {key: [r["id"] for r in rows if r["status"] == "win"][:limit] for key, rows in scores.items()}
+
+
+def retain(ranked: list[dict], production: str, workloads: list[dict], limit: int) -> list[str]:
+    """Return the execution union of shortlists; do not use it to authorize a local winner."""
+    return list(dict.fromkeys(i for ids in shortlists(ranked, production, workloads, limit).values() for i in ids))
 
 
 def decide(
-    first: list[dict], holdout: list[dict], production: str, exploration: list[dict], unseen: list[dict]
+    first: list[dict],
+    holdout: list[dict],
+    production: str,
+    exploration: list[dict],
+    unseen: list[dict],
+    *,
+    shortlisted: dict[tuple[str, str], list[str]],
 ) -> list[dict]:
     """Join local ranks with their disjoint holdout ranks. Return no cross-regime winner.
 
     Both ranks require paired evidence. Candidate scores include observed worst
-    median speedup per group. Only candidates that win in both phases can lead.
+    median speedup per group. shortlisted supplies the ordered exploration
+    candidates per group. Holdout only confirms or rejects in that order.
+    Missing group shortlists or any invalid, unordered IDs raise ValueError.
     """
     initial = _group_scores(first, exploration, production)
     repeat = _group_scores(holdout, unseen, production)
+    if set(shortlisted) != set(initial):
+        raise ValueError("shortlists do not match exploration groups")
     results = []
     for (regime, residency), rows in initial.items():
-        qualified = {r["id"] for r in rows if r["status"] == "win"}
-        checks = repeat.get((regime, residency), [])
-        leader = next((r for r in checks if r["status"] == "win" and r["id"] in qualified), None)
+        key = regime, residency
+        selected = shortlisted[key]
+        qualified = [r["id"] for r in rows if r["status"] == "win"]
+        if selected != qualified[: len(selected)]:
+            raise ValueError("shortlist does not match exploration order")
+        checks = repeat.get(key, [])
+        passed = {r["id"]: r for r in checks if r["status"] == "win"}
+        leader = next((passed[i] for i in selected if i in passed), None)
         results.append(
             {
                 "regime": regime,
                 "residency": residency,
                 "exploration": rows,
                 "holdout": checks,
+                "shortlisted": selected,
                 "winner": leader["id"] if leader else None,
                 "parameters": leader["parameters"] if leader else None,
                 "status": "confirmed" if leader else "inconclusive",
