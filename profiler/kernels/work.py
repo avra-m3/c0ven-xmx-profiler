@@ -42,10 +42,24 @@ def vision(shape: dict) -> Work:
     return Work("f16", 4 * m * n * 1152, 2 * ((m + 2 * n) * 1280 + m * 1152))
 
 
-def gdn(shape: dict) -> Work:
+def gdn(shape: dict, flash: bool = False) -> Work:
     """Count triangular KK and two WY products per chunk. Exclude the triangular inverse."""
     m, h, k = shape["rows"], shape["heads"], shape["keys"]
     chunks = [min(64, m - i) for i in range(0, m, 64)]
     pairs = sum(n * (n - 1) // 2 + n * (n + 1) for n in chunks)
-    traffic = 4 * (m * ((k + 3 * h) * 128 + 2 * h) + len(chunks) * (k * 128 * 64 + h * 128))
-    return Work("tf32", 2 * 128 * h * pairs, traffic)
+    traffic = (2 if flash else 4) * 128 * (m * (k + 3 * h) + len(chunks) * k * 64) + 4 * h * (2 * m + len(chunks) * 128)
+    return Work("f16" if flash else "tf32", 2 * 128 * h * pairs, traffic)
+
+
+def chunk(shape: dict, flash: bool, state: bool) -> Work:
+    """Estimate useful matrix products and logical traffic for state or intra output, FP16 for Flash-Next."""
+    m, h, k = shape["rows"], shape["heads"], shape["keys"]
+    d, size = 128, 2 if flash else 4
+    chunks = (m + 63) // 64
+    if state:
+        ops = 6 * m * h * d * d
+        traffic = size * d * (m * (k + 4 * h) + k * chunks * 64) + 8 * h * d * d + 4 * h * chunks * 128
+    else:
+        ops = 4 * d * h * sum(1 + i % 64 for i in range(m))
+        traffic = size * d * m * (2 * k + 3 * h) + 4 * (m * h + d) + 2 * d * m * h
+    return Work("f16" if flash else "tf32", ops, traffic)

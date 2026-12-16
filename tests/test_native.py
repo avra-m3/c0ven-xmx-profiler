@@ -110,6 +110,19 @@ class Native(unittest.TestCase):
             diff = a.estimate({**shape, "half": 0}).traffic - a.estimate(shape).traffic
             self.assertEqual(diff, 2 * shape["tokens"] * shape["rows"])
 
+    def test_gdn_chunk_replay(self):
+        for model, precision in (("qwen4", "tf32"), ("flash-next", "f16")):
+            for stage in ("wy", "state", "intra"):
+                a = ADAPTERS[f"{model}-gdn-{stage}"]
+                self.assertTrue(any(w["rows"] > 64 and w["rows"] % 64 for w in a.workloads))
+                self.assertEqual(a.estimate(a.workloads[0]).precision, precision)
+                if stage == "state":
+                    driver = a.source(Path())
+                    self.assertIn("#define STATE_PASS 1", driver)
+                    self.assertIn("f.copy.copy(st,state.data()", driver)
+                    self.assertIn("f.copy.copy(w,wu.data()", driver)
+                    self.assertIn("LOCAL_SIZE,restore", driver)
+
     def test_qwen_entries_bind_their_own_shapes(self):
         for name, entry, field in (
             ("qwen4-index-score", "p_idx_score_xmx", "position"),

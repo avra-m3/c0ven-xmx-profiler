@@ -1,4 +1,4 @@
-"""Qwen4 and Flash-Next indexing and image attention, plus Qwen4 Gated DeltaNet preparation."""
+"""Qwen4 and Flash-Next indexing, image attention and Gated DeltaNet."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -72,3 +72,44 @@ _FLASH_VISION = replace(
 )
 
 ADAPTERS = [native(spec) for spec in (_INDEX, _GDN, _VISION, _FLASH_INDEX, _FLASH_VISION)]
+
+_FLASH_WY = replace(
+    _GDN,
+    name="flash-next-gdn-wy",
+    module="qwen4exp_gdn_chunk",
+    cl="kernels/models/qwen4exp/prompt_gdn_chunk.cl",
+    loop="      for (uint kk = 0; kk <= t0; kk += 16) {",
+    defines="#define FLASH_NEXT 1\n",
+    objects=(_TEST.format("gdn_chunk_test"),),
+    shapes=[{"rows": t, "keys": k, "heads": h} for t, k, h in ((63, 1, 3), (128, 8, 24), (193, 8, 24))],
+    estimate=lambda s: work.gdn(s, True),
+)
+
+
+def _chunk(flash: bool, state: bool) -> Native:
+    base = _FLASH_WY if flash else _GDN
+    if state:
+        loop = "    for (uint t0 = 0; t0 < n; t0 += 16) {"
+        damage = ("const float bdec = g_in[", "const float bdec = -g_in[")
+    else:
+        loop = (
+            "    for (uint dd = 0; dd < Q_GDN_D; dd += 16) {\n      const short8 aQ ="
+            if flash
+            else "  for (uint dd = 0; dd < Q_GDN_D; dd += 8) {\n    const float4 aQ ="
+        )
+        damage = ("const float scale = rsqrt((float)Q_GDN_D);", "const float scale = -rsqrt((float)Q_GDN_D);")
+    return replace(
+        base,
+        name=base.name.removesuffix("wy") + ("state" if state else "intra"),
+        entry="p_gdn_state_recur" if state else "p_gdn_intra_out",
+        loop=loop,
+        damage=damage,
+        fixture=_HERE.with_name("gdn_chunk.cpp"),
+        defines=base.defines + f"#define STATE_PASS {int(state)}\n#define LOCAL_SIZE {64 if flash else 128}\n",
+        estimate=lambda s: work.chunk(s, flash, state),
+        factors=(0, 1, 2, 3, 4) if state else base.factors,
+    )
+
+
+ADAPTERS.append(native(_FLASH_WY))
+ADAPTERS.extend(native(_chunk(flash, state)) for flash in (False, True) for state in (False, True))

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <vector>
 #include <chrono>
+#include <functional>
 #include <cstdio>
 #include <stdexcept>
 
@@ -32,7 +33,7 @@ inline void device(ze::Runtime &rt) {
 }
 
 inline void measure(ze::Runtime &rt, ze::List &base, ze::List &candidate, ze::EventPool &events,
-                    unsigned workload, unsigned rounds) {
+                    unsigned workload, unsigned rounds, const std::function<void()> &restore = {}) {
   ze_device_properties_t props = {ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES_1_2};
   ZE_CHECK(zeDeviceGetProperties(rt.cards()[0].device, &props));
   const unsigned bits = props.kernelTimestampValidBits;
@@ -42,6 +43,7 @@ inline void measure(ze::Runtime &rt, ze::List &base, ze::List &candidate, ze::Ev
   for (unsigned round = 0; round < rounds + 2; ++round) {
     for (unsigned arm : {0u, 1u, 1u, 0u}) {
       auto &list = arm ? candidate : base;
+      if (restore) restore();
       ZE_CHECK(zeEventHostReset(events[arm]));
       auto start = clock::now();
       list.execute();

@@ -47,14 +47,17 @@ served worker.
 | `flash-next-index-score` | `qwen4exp_attn` | Prompt block scores, `p_idx_score_xmx` |
 | `flash-next-vision-attention` | `qwen4exp_vision_attn` | Image attention, `v_attn` |
 | `qwen4-index-score` | `qwen4_35b_attn` | Prompt block scores, `p_idx_score_xmx` |
-| `qwen4-gdn-wy` | `qwen4_35b_gdn_chunk` | TF32 Gated DeltaNet preparation, `p_gdn_wy_prep` |
+| `qwen4-gdn-{wy,state,intra}` | `qwen4_35b_gdn_chunk` | TF32 preparation, recurrence and intra-chunk output |
+| `flash-next-gdn-{wy,state,intra}` | `qwen4exp_gdn_chunk` | FP16 preparation, recurrence and intra-chunk output |
 | `qwen4-vision-attention` | `qwen4_35b_vision_attn` | Image attention, `v_attn` |
 
 [Qwen4 and Flash-Next fixtures](profiler/kernels/qwen4_family.py) check scores against split high/low products,
 including the causal boundary. The Gated DeltaNet reference solves each triangular system in double
-precision and checks transposed keys and decay factors. Timing covers preparation only. The vision
-reference uses unpadded dimensions for softmax and the value product. The controls negate the score,
-beta or output respectively.
+precision and checks transposed keys and decay factors. State tests start with nonzero state, check deltas, inter-chunk outputs and final state, and restore
+both mutable inputs before each timed dispatch. The recurrence loop has at most four iterations;
+its explicit factors are 2, 3 and 4. Intra tests check the causal product, normalisation and gate.
+Each stage uses independent synthetic inputs. Timing excludes input restoration. The vision
+reference uses unpadded dimensions for softmax and the value product. Controls negate the score, beta, state decay or output.
 
 [Decode shapes](profiler/kernels/decode_family.py) cover eight- and sixteen-row builds.
 Use `common-mv-xmx-bf16` or `common-r8-mv-xmx-bf16` for split K, partial rows and post-activation

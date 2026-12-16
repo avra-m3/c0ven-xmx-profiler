@@ -36,7 +36,8 @@ struct Fixture {
     copy.copy(v.data(), p, v.size() * sizeof(T));
     copy.synchronize();
   }
-  void run(std::initializer_list<ze::Arg> args, unsigned x, unsigned y, unsigned z, unsigned local) {
+  void run(std::initializer_list<ze::Arg> args, unsigned x, unsigned y, unsigned z, unsigned local,
+           const std::function<void()> &restore = {}) {
     auto kernel = [](ze::Library &lib) { return lib.get(0, "@MODULE@", "@ENTRY@"); };
     if (!rounds) {
       copy.launch(kernel(baseline), args, x, y, z, local);
@@ -50,7 +51,7 @@ struct Fixture {
     b.launch(kernel(candidate), args, x, y, z, local, 1, 1, events[1]);
     a.close();
     b.close();
-    profile::measure(rt, a, b, events, index, rounds);
+    profile::measure(rt, a, b, events, index, rounds, restore);
   }
 };
 
