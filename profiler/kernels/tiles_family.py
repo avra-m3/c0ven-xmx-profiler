@@ -36,6 +36,7 @@ def _tiles(spec: Native, tiles: list[_Tile], change: Callable[[Path, _Tile], Nat
         sources=(*base.sources, Path(__file__)),
         check_arguments=launch,
         arguments=lambda p, rounds: [str(rounds), *launch(p)],
+        comparison_supported=lambda p: p["tile"] == 0,
     )
 
 

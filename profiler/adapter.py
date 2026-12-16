@@ -28,6 +28,8 @@ class Adapter:
     schedule and ABBA round count. sources names files that invalidate saved
     proofs when changed. extra_sources are engine files relative to core/tests.
     check_arguments encodes any schedule-dependent launch arguments for the check.
+    comparison_supported tests whether a schedule can launch from production host
+    code in a staged comparison. None allows all schedules.
     worker is an optional served comparison script. estimate models a workload in FLOPs
     and bytes for optional roofline analysis. Callbacks raise ValueError
     on incompatible input and propagate file errors.
@@ -45,6 +47,7 @@ class Adapter:
     worker: Path | None = None
     estimate: Callable[[dict], Work] | None = None
     check_arguments: Callable[[Schedule], list[str]] | None = None
+    comparison_supported: Callable[[Schedule], bool] | None = None
 
     def fingerprint(self) -> str:
         """Hash this adapter's source inputs, including templates. Raise OSError if absent."""

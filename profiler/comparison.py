@@ -11,12 +11,19 @@ from pathlib import Path
 from profiler import compiler, isa, ranking
 from profiler.correctness import _identity, screened
 from profiler.offline import _digest, _write
-from profiler.registry import KERNELS
+from profiler.registry import ADAPTERS, KERNELS
+from profiler.spec import Schedule
 from profiler.targets import measured_scope
 
 
 def _read(path: Path) -> dict:
     return json.loads(path.read_text())
+
+
+def _check_launch(name: str, parameters: Schedule) -> None:
+    supported = ADAPTERS[name].comparison_supported
+    if supported is not None and not supported(parameters):
+        raise ValueError("candidate requires a host launch change; only the kernel harness supports this schedule")
 
 
 def _trial(run: Path, folder: Path, manifest: dict, rows: list[dict]) -> tuple[list[dict], dict]:
@@ -93,6 +100,7 @@ def prepare(run: Path, source: Path, out: Path, trial: str, exploratory: bool = 
     if out.is_relative_to(source):
         raise ValueError("comparison must be outside the source checkout")
     manifest, base, other, evidence = _selection(run, trial, exploratory)
+    _check_launch(manifest["kernel"], other["parameters"])
     kernel = KERNELS[manifest["kernel"]]
     revision, files = compiler.snapshot(source, manifest["revision"])
     if _digest(files) != manifest["source_sha256"]:
@@ -166,6 +174,7 @@ def build(out: Path, jobs: int) -> None:
     spec = _read(out / "comparison.json")
     device = spec["device"]
     kernel = KERNELS[spec["kernel"]]
+    _check_launch(kernel.name, spec["B"]["parameters"])
     if jobs < 1 or not re.fullmatch(r"[0-9a-f]{40}", spec["revision"]):
         raise ValueError("invalid job count or revision")
     for arm in ("A", "B"):

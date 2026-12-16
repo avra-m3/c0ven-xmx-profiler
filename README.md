@@ -110,6 +110,10 @@ The native reference module is the same as for the name without `-tiles`. Each s
 against its own production launch, not against a winner from another search. Multiple searches
 of one module and entry count once for coverage.
 
+Nonzero tiles change the launch in the kernel harness only. The engine comparison commands
+reject these schedules because the engine still uses production launch dimensions.
+Tile 0 can enter an engine comparison with an unroll change.
+
 ## Build and screen
 
 Use a clean, trusted c0ven Git clone at the revision to compare. The example uses
@@ -376,4 +380,6 @@ Create a module named `profiler/kernels/<family>_family.py` with an iterable nam
 Each [adapter](profiler/adapter.py) pairs one [kernel](profiler/spec.py) with the native modules,
 check and benchmark it needs. See [attention](profiler/kernels/attention_family.py) for an example.
 Include all fixture and generator files in `sources`. Supply `estimate` for roofline reports. A family without a served worker stops at the
-built comparison. Only trusted in-tree modules load. See [ADR-0008](docs/adr/0008-kernel-families.md).
+built comparison if the engine supports its launch. Supply `comparison_supported` to reject schedules
+that need a host launch change the adapter does not apply. Only trusted in-tree modules load.
+See [ADR-0008](docs/adr/0008-kernel-families.md).

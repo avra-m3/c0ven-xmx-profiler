@@ -17,6 +17,7 @@ class Tiles(unittest.TestCase):
             launches = set()
             for tile in a.kernel.axes["tile"]:
                 params = {"tile": tile, "unroll": 2}
+                self.assertEqual(a.comparison_supported(params), tile == 0, a.kernel.name)
                 dims = a.check_arguments(params)
                 self.assertEqual(a.arguments(params, 7), ["7", *dims])
                 self.assertIn("{" + ",".join(dims) + "}", a.source(Path()))

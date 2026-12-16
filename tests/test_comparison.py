@@ -69,3 +69,38 @@ class Comparison(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             comparison.prepare(self.run, self.run, self.run / "nested", "test")
         self.assertFalse((self.run / "nested").exists())
+
+    def test_prepare_refuses_harness_only_launch(self):
+        out = self.run / "comparison"
+        snapshot = self.enterContext(patch.object(comparison.compiler, "snapshot"))
+        manifest = {**self.manifest, "kernel": "gemm-bf16-tiles"}
+        tiled = {**self.other, "parameters": {"tile": 4, "unroll": 2}}
+        with (
+            patch.object(comparison, "_selection", return_value=(manifest, self.base, tiled, {})),
+            self.assertRaisesRegex(ValueError, "requires a host launch change"),
+        ):
+            comparison.prepare(self.run, self.run / "engine", out, "test")
+        snapshot.assert_not_called()
+        self.assertFalse(out.exists())
+
+    def test_build_refuses_previously_staged_harness_only_launch(self):
+        spec = {
+            "revision": self.manifest["revision"],
+            "device": "bmg-g21",
+            "kernel": "gemm-bf16-tiles",
+            "B": {**self.other, "parameters": {"tile": 4, "unroll": 2}},
+        }
+        (self.run / "comparison.json").write_text(json.dumps(spec))
+        with self.assertRaisesRegex(ValueError, "requires a host launch change"):
+            comparison.build(self.run, 1)
+        self.assertFalse((self.run / "build-B").exists())
+
+    def test_model_comparison_keeps_supported_launches(self):
+        supported = {
+            "gemm-bf16-tiles": {"tile": 0, "unroll": 2},
+            "gemm-bf16": {"unroll": 2},
+            "qwen4-attention": {"sg": 8, "k": 2, "v": 4},
+        }
+        for name, params in supported.items():
+            with self.subTest(name=name):
+                comparison._check_launch(name, params)
