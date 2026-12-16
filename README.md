@@ -30,7 +30,7 @@ non-integer values are input errors.
 ## Fixed-launch kernels
 
 These kernels keep the production launch. `unroll` is 0 for the original source, 1 to request no compiler
-unrolling, or 2 or 4 to expand successive iterations with a tail check. The compiler may emit the
+unrolling, or 2, 4, 6 or 8 to expand successive iterations with a tail check. The compiler may emit the
 same instructions for different schedules. The screen requires SIMD16, a GRF allocation,
 DPAS and no reported spills or private memory. The check and paired driver use the same seeded
 inputs in device memory. Only the check reads results back for comparison. These families have no
@@ -143,7 +143,12 @@ acquire the shared GPU lock, apply local resource guards, run the arguments with
 in the engine environment and return the process status and output. Use a model-free admission policy
 for this command. It needs no model files. The default `--timeout 300` counts seconds after admission.
 
-Each schedule has a `prepared.json` build record and a `correctness.json` result with the log location.
+Every schedule keeps its offline result. For the same instructions through the last end of thread,
+execution environment and launch arguments, only the first screened schedule proceeds to checks
+and timing. Production takes precedence. `prepare` writes the other IDs and their representative IDs
+to `aliases.json`. These IDs have no numerical or timing result of their own.
+
+Each prepared schedule has a `prepared.json` build record and a `correctness.json` result with the log location.
 The control has its own directory, `negative-control/`. Intact builds are reusable. Checks stop on an unexpected result.
 To continue after an interruption, repeat `check` with `--resume`. Production and the control
 run again. A candidate pass is reusable only for the same build, device IP and ID, launcher bytes

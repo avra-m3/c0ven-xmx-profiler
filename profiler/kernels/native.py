@@ -148,7 +148,7 @@ def native(spec: Native) -> Adapter:
         module=spec.module,
         entry=spec.entry,
         objects=spec.objects,
-        axes={"unroll": (0, 1, 2, 4)},
+        axes={"unroll": (0, 1, 2, 4, 6, 8)},
         baseline={"unroll": 0},
         constraints=lambda _: [],
         apply=partial(_apply, spec),

@@ -25,8 +25,23 @@ def _identity(row: dict) -> str:
     return sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
 
 
-def screened(run: Path) -> Iterator[tuple[dict, dict]]:
-    """Yield manifest and each screened result in plan order. Reject incomplete or inconsistent searches."""
+def _dispatch_key(name: str, row: dict) -> str:
+    info = row["isa"]
+    return _identity(
+        {
+            "instructions": info["through_eot_sha256"],
+            "environment": info["execution_env"],
+            "launch": ADAPTERS[name].arguments(row["parameters"], 3),
+        }
+    )
+
+
+def screened(run: Path, aliases: dict[str, str] | None = None) -> Iterator[tuple[dict, dict]]:
+    """Yield manifest and first screened row per dispatch in plan order.
+
+    Populate aliases, if supplied, with skipped ID to representative ID.
+    Reject incomplete or inconsistent searches. File errors propagate.
+    """
     manifest = json.loads((run / "manifest.json").read_text())
     kernel = KERNELS[manifest["kernel"]]
     scope = target(kernel, manifest["device"])
@@ -50,8 +65,14 @@ def screened(run: Path) -> Iterator[tuple[dict, dict]]:
         if kernel.screen(row["parameters"], result["isa"]):
             raise ValueError("invalid screen result")
         results.append(result)
+    seen = {}
     for result in results:
-        yield manifest, result
+        key = _dispatch_key(kernel.name, result)
+        if key not in seen:
+            seen[key] = result["id"]
+            yield manifest, result
+        elif aliases is not None:
+            aliases[result["id"]] = seen[key]
 
 
 def _input_key(manifest: dict, row: dict, control: bool) -> str:
@@ -133,7 +154,9 @@ def prepare(run: Path, baseline_only: bool = False) -> bool:
     Verify the saved source and compiler first. Reuse intact builds. Return False
     on build failure. Propagate file errors or ValueError for invalid inputs.
     """
-    rows = list(screened(run))
+    aliases = {}
+    rows = list(screened(run, aliases))
+    _write(run / "aliases.json", aliases)
     manifest, baseline = rows[0]
     src = run / baseline["id"] / baseline["directory"] / "src"
     files = {str(p.relative_to(src)): p.read_bytes() for p in src.rglob("*") if p.is_file()}

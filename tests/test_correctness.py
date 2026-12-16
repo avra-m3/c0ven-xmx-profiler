@@ -106,6 +106,18 @@ class Correctness(unittest.TestCase):
         self.outputs = iter([*start, (76, "")])
         self.assertFalse(checks.check(self.root, self.launcher, 60, resume=True))
 
+    def test_dispatch_identity_includes_geometry_and_environment(self):
+        info = {"through_eot_sha256": "same", "execution_env": {}}
+
+        def key(sg=4, k=2, isa=info):
+            row = {"parameters": {"sg": sg, "k": k, "v": 1}, "isa": isa}
+            return checks._dispatch_key("qwen4-attention", row)
+
+        self.assertEqual(key(), key(k=4))
+        self.assertNotEqual(key(), key(sg=8))
+        self.assertNotEqual(key(), key(isa={**info, "execution_env": {"grf_count": "256"}}))
+        self.assertNotEqual(key(), key(isa={**info, "through_eot_sha256": "other"}))
+
     def test_truncated_results(self):
         self.assertEqual(verdict(0, _NATIVE + _CASE * 11 + "PASS\n"), "DEVICE_FAILURE")
         self.assertEqual(verdict(1, _NATIVE + "wrote past attention output"), "NUMERICAL_FAILURE")

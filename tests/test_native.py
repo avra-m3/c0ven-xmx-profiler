@@ -14,11 +14,12 @@ class Native(unittest.TestCase):
             for layout in ("file", "runs"):
                 a = ADAPTERS[f"moe-{projection}-q4-k-{layout}"]
                 self.assertEqual(a.kernel.module.endswith("_file"), layout == "file")
+                self.assertEqual(a.kernel.axes["unroll"], (0, 1, 2, 4, 6, 8))
                 self.assertEqual(len(a.workloads), 3)
                 self.assertIn(a.kernel.entry, a.source(Path()))
                 ids.update(r["id"] for r in candidates(a.kernel))
                 self.assertIsNone(a.worker)
-        self.assertEqual(len(ids), 16)
+        self.assertEqual(len(ids), 24)
 
     def test_unroll_is_scoped_to_projection_and_layout(self):
         a = ADAPTERS["moe-gate-up-q4-k-runs"]
