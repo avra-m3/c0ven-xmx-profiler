@@ -18,6 +18,8 @@ For people and agents alike.
 - **Regime suites:** keep shape generation independent of current models and dispatch frequency. Report
   untestable regimes. Separate numerical fixtures from both timing phases, and keep the holdout shapes
   out of candidate selection. Update the README when adding supported timing capabilities.
+- **Trace evidence:** validate completed models with outside workload data. Trace frequencies and outcomes
+  do not change the search. Keep generated models and traces private.
 - **Engine changes:** follow [c0ven's rules](https://github.com/avra-m3/c0ven/blob/main/AGENTS.md) in a separate
   pull request there, with correctness evidence and measurement records. No Strata code.
 - **Checks:** run the host tests and lint in the [README](README.md#documentation). For a change to compilation
