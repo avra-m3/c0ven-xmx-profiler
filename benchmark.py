@@ -80,18 +80,20 @@ def _regime_trial(args: argparse.Namespace, run: Path, manifest: dict, baseline:
             {"phase": "exploration", "scope": completed["scope"], "rows": first, "workloads": explore},
         )
         report.export(folder)
-    shortlist = regimes.retain(first, baseline["id"], explore, args.confirm)
+    shortlisted = regimes.shortlists(first, baseline["id"], explore, args.confirm)
+    repeated = list(dict.fromkeys(i for ids in shortlisted.values() for i in ids))
     holdout = []
-    if shortlist:
-        _, holdout = measure("holdout", args.trial + "_holdout", set(shortlist))
-    decisions = regimes.decide(first, holdout, baseline["id"], explore, unseen)
+    if repeated:
+        _, holdout = measure("holdout", args.trial + "_holdout", set(repeated))
+    decisions = regimes.decide(first, holdout, baseline["id"], explore, unseen, shortlisted=shortlisted)
     winners = {d["winner"] for d in decisions if d["winner"]}
     decision = {
         "scope": completed["scope"],
         "production": baseline["id"],
         "suite": "regimes",
         "hardware": spec["hardware"],
-        "repeated": shortlist,
+        "confirm_limit": args.confirm,
+        "repeated": repeated,
         "coverage_gaps": spec["suites"]["coverage_gaps"],
         "coverage": _coverage(manifest, raw),
         "regimes": decisions,

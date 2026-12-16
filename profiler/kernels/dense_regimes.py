@@ -38,6 +38,7 @@ def _geometries(hw: HardwareEnvelope, mstep: int, nstep: int, holdout: bool) -> 
             "band": 4 if name == "wide-weights" else 0,
             "mode": 0,
             "half": 0,
+            "target_weight_bytes": target_weight,
         }
     return result
 
@@ -55,17 +56,33 @@ def dense_suites(hw: HardwareEnvelope, mstep: int, nstep: int) -> dict:
     for phase in ("exploration", "holdout"):
         cases = _geometries(hw, mstep, nstep, phase == "holdout")
         rows = []
-        geometries = [(regime, shape, _POLICIES) for regime, shape in cases.items()]
-        # Fix the weight geometries so an observed sign change brackets a single axis.
+        geometries = [(regime, regime, shape, _POLICIES) for regime, shape in cases.items()]
+        # Change only M within the series, but shortlist each scale independently.
         sweep = {**cases["many-tiles"], "rows": cases["many-tiles"]["rows"] + 16}
+        sweep["target_weight_bytes"] = 2 * sweep["rows"] * sweep["k"]
         scale = isqrt(hw.parallel_groups)
-        for m in sorted(
-            {min(8192, mstep * level + (mstep // 4 if phase == "holdout" else 0)) for level in (1, scale, 2 * scale)}
-        ):
-            geometries.append(("token-sweep", {**sweep, "tokens": m}, ("hot",)))
-        for regime, shape, policies in geometries:
+        shift = mstep // 4 if phase == "holdout" else 0
+        for name, level in zip(("small", "medium", "large"), (1, scale, 2 * scale), strict=True):
+            m = min(8192, mstep * level + shift)
+            geometries.append((f"token-sweep-{name}", "token-sweep", {**sweep, "tokens": m}, ("hot",)))
+        for regime, series, requested, policies in geometries:
+            shape = {k: v for k, v in requested.items() if k != "target_weight_bytes"}
+            target = requested["target_weight_bytes"]
             m, n, k = (shape[x] for x in ("tokens", "rows", "k"))
             w, x, y = 2 * n * k, 2 * m * k, 4 * m * n
+            if abs(w - target) >= 2 * n * 32:
+                gaps.append(
+                    {
+                        "phase": phase,
+                        "regime": regime,
+                        "residency": "all",
+                        "reason": "weight footprint clipped by dimension bounds",
+                        "target_weight_bytes": target,
+                        "actual_weight_bytes": w,
+                    }
+                )
+                if regime == "wide-weights" and w <= hw.l2_bytes:
+                    continue
             for policy in policies:
                 rotate = (w + x + y) if policy == "streaming" else (x + y)
                 # Keep the per-arm traversal independent of the repeating ABBA order.
@@ -94,6 +111,7 @@ def dense_suites(hw: HardwareEnvelope, mstep: int, nstep: int) -> dict:
                 rows.append(
                     {
                         **shape,
+                        "series": series,
                         "weight": 1,
                         "regime": regime,
                         "residency": policy,
