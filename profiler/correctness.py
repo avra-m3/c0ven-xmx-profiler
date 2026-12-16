@@ -209,7 +209,11 @@ def _check(run: Path, manifest: dict, row: dict, control: bool, launcher: Path, 
     checkpoint = folder / "correctness.json"
     _write(checkpoint, {**result, "status": "SKIPPED"})
     try:
-        code, output = execute(launcher, [str(work / "build/core/tests/profile_check")], timeout, log)
+        argv = [str(work / "build/core/tests/profile_check")]
+        encode = ADAPTERS[manifest["kernel"]].check_arguments
+        if encode:
+            argv.extend(encode(row["parameters"]))
+        code, output = execute(launcher, argv, timeout, log)
         result["exit_code"] = code
         result["log_sha256"] = _hash(log)
         ip = compiler.DEVICES[manifest["device"]]

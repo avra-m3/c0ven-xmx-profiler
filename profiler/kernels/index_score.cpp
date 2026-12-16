@@ -29,8 +29,8 @@ bool run_case(Fixture &f, Shape s) {
   std::vector<float> scores(rows*n + 32, NAN);
   auto *out = f.upload(scores);
   auto *runs = f.upload(std::vector<PromptPlan>{{rows,pos,0,0}});
-  f.run({f.upload(q), f.upload(ql), f.upload(k), f.upload(kl), f.upload(table), pages,
-         n, runs, out, 0u, cards}, (n+127)/128, (rows+15)/16, 1, 64);
+  f.tiled({f.upload(q), f.upload(ql), f.upload(k), f.upload(kl), f.upload(table), pages,
+         n, runs, out, 0u, cards}, n, rows, {128, 16, 64});
   if (f.rounds) return true;
   f.read(scores, out);
   Error error;

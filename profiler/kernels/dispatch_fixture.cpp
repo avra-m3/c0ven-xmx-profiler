@@ -14,10 +14,13 @@
 
 using namespace engine;
 
+struct Tile { unsigned columns, rows, local; };
+
 struct Fixture {
   ze::Runtime &rt;
   ze::Library &baseline, &candidate;
   unsigned index, rounds;
+  Tile tile;
   ze::List copy{rt, 0, ze::List::immediate};
   std::mt19937 rng{41 + index};
   std::vector<void *> allocated;
@@ -36,8 +39,15 @@ struct Fixture {
     copy.copy(v.data(), p, v.size() * sizeof(T));
     copy.synchronize();
   }
+  void tiled(std::initializer_list<ze::Arg> args, unsigned n, unsigned m, Tile production) {
+    auto groups = [](unsigned count, unsigned width) { return (count+width-1)/width; };
+    Tile selected = tile.local ? tile : production;
+    Tile first = rounds ? production : selected;
+    run(args, groups(n,first.columns), groups(m,first.rows), 1, first.local, {},
+        {groups(n,selected.columns), groups(m,selected.rows), selected.local});
+  }
   void run(std::initializer_list<ze::Arg> args, unsigned x, unsigned y, unsigned z, unsigned local,
-           const std::function<void()> &restore = {}) {
+           const std::function<void()> &restore = {}, Tile alternate = {}) {
     auto kernel = [](ze::Library &lib) { return lib.get(0, "@MODULE@", "@ENTRY@"); };
     if (!rounds) {
       copy.launch(kernel(baseline), args, x, y, z, local);
@@ -48,7 +58,8 @@ struct Fixture {
     ze::EventPool events(rt, 2, true);
     ze::List a(rt, queue), b(rt, queue);
     a.launch(kernel(baseline), args, x, y, z, local, 1, 1, events[0]);
-    b.launch(kernel(candidate), args, x, y, z, local, 1, 1, events[1]);
+    if (!alternate.local) alternate = {x, y, local};
+    b.launch(kernel(candidate), args, alternate.columns, alternate.rows, z, alternate.local, 1, 1, events[1]);
     a.close();
     b.close();
     profile::measure(rt, a, b, events, index, rounds, restore);
@@ -72,7 +83,18 @@ struct Error {
 int main(int argc, char **argv) {
   const std::string ip = "@IP@";
   const bool timing = ip.empty();
-  if (argc != (timing ? 4 : 1)) return 2;
+  Tile tile{};
+  const int start = timing ? 4 : 1;
+#ifdef PROFILE_TILES
+  if (argc != start+3) return 2;
+  const Tile allowed[] = {PROFILE_TILES};
+  for (auto t : allowed)
+    if (t.columns == std::stoul(argv[start]) && t.rows == std::stoul(argv[start+1]) &&
+        t.local == std::stoul(argv[start+2])) tile = t;
+  if (!tile.local) return 2;
+#else
+  if (argc != start) return 2;
+#endif
   unsigned rounds = timing ? std::stoul(argv[3]) : 0;
   if (timing && (rounds < 3 || rounds > 100)) return 2;
   if (!test::gpus()) return test::no_gpu();
@@ -90,7 +112,7 @@ int main(int argc, char **argv) {
   unsigned i = 0;
   const Shape shapes[] = {@CASES@};
   for (auto shape : shapes) {
-    Fixture f{rt, a, b, i, rounds};
+    Fixture f{rt, a, b, i, rounds, tile};
     bool ok = run_case(f, shape);
     if (!timing) std::printf("CASE %u %s\n", i, ok ? "PASS" : "FAIL");
     if (!ok) return 1;

@@ -43,9 +43,9 @@ bool run_case(Fixture &f, Shape s) {
   auto *nt = f.upload(std::vector<unsigned>{count});
   auto *grid = f.upload(codebooks());
   if (GATE)
-    f.run({w, bytes, t, nt, n, bpr, offset, input, k, k, out, 0u, grid}, n / GROUP_WIDTH, count, 1, GROUP_WIDTH);
+    f.tiled({w, bytes, t, nt, n, bpr, offset, input, k, k, out, 0u, grid}, n, count, {GROUP_WIDTH, 1, GROUP_WIDTH});
   else
-    f.run({w, bytes, down, t, nt, n, bpr, 0u, input, k, out, grid}, n / GROUP_WIDTH, count, 1, GROUP_WIDTH);
+    f.tiled({w, bytes, down, t, nt, n, bpr, 0u, input, k, out, grid}, n, count, {GROUP_WIDTH, 1, GROUP_WIDTH});
   if (f.rounds) return true;
   f.read(y, out);
   std::vector<float> weights(experts * n * k * matrices);

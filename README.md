@@ -85,6 +85,31 @@ python3 tune.py moe-gate-up-q4-k-runs --plan
 
 For each module, build `kernel_<module>` and pass `<module>.bin` as the independent baseline.
 
+## Compare tiles
+
+Append `-tiles` to a default GEMM, index, vision or non-wide expert name. For example:
+
+```sh
+python3 tune.py gemm-bf16-tiles --plan
+```
+
+These searches cross `unroll` with a categorical `tile` index starting at 0 for production.
+Both arms see the same buffers. Checks launch the selected tile. Timing keeps the production
+grid for arm 0 and uses the selected grid for arm 1. The launch is part of dispatch identity.
+Tile numbers have no numeric search edges.
+
+| Family | Tiles in index order |
+| --- | --- |
+| GEMM | Columns × tokens × work-items: 128×64×64, 64×32×64, 128×32×64, 288×32×144, 352×32×176. Short tiles use the compiler's default register mode. |
+| Expert gate/up | 64, 32, 160 work-items at 320 rows |
+| Expert down | 64, 32, 128 work-items at 2560 rows |
+| Index | Rows 16 then 8, each with 2 then 1 block batches, each with 64, 32 then 128 work-items |
+| Vision | 16, 32, 64, 128 work-items, one group of 16 queries per subgroup |
+
+The native reference module is the same as for the name without `-tiles`. Each search compares
+against its own production launch, not against a winner from another search. Multiple searches
+of one module and entry count once for coverage.
+
 ## Build and screen
 
 Use a clean, trusted c0ven Git clone at the revision to compare. The example uses

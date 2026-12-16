@@ -20,8 +20,8 @@ bool run_case(Fixture &f, Shape s) {
   std::vector<uint16_t> h(m*n + 32, 0x7e00);
   auto *out = half ? reinterpret_cast<float *>(f.upload(h)) : f.upload(y);
   uint16_t *peer = nullptr;
-  f.run({weights, n, k, k, input, k, tokens, out, n, half, mode, 1.0f, peer, band, 0u, 0u},
-        (n+TILE_N-1)/TILE_N, (m+TILE_M-1)/TILE_M, 1, LOCAL_SIZE);
+  f.tiled({weights, n, k, k, input, k, tokens, out, n, half, mode, 1.0f, peer, band, 0u, 0u},
+        n, m, {TILE_N, TILE_M, LOCAL_SIZE});
   if (f.rounds) return true;
   if (half) {
     f.read(h, reinterpret_cast<uint16_t *>(out));

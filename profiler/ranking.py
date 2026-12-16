@@ -144,6 +144,8 @@ def search_edges(rows: list[dict], winners: set[str]) -> dict[str, dict[str, str
     bounds = {}
     for name in rows[0]["parameters"]:
         values = {row["parameters"][name] for row in rows}
+        if name == "tile":
+            continue
         if name == "unroll":
             values -= {0, 1}
         if len(values) > 1:

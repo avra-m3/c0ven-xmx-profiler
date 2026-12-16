@@ -16,7 +16,7 @@ bool run_case(Fixture &f, Shape s) {
     for (size_t i = 0; i < a->size(); ++i)
       if (i % V_HDP < V_HD) (*a)[i] = ggml_fp32_to_fp16(normal(f.rng));
   auto *out = f.upload(y);
-  f.run({f.upload(q), m, f.upload(k), f.upload(v), n, scale, out}, V_H, (m+15)/16, 1, 16);
+  f.tiled({f.upload(q), m, f.upload(k), f.upload(v), n, scale, out}, V_H, m, {1, 16, 16});
   if (f.rounds) return true;
   f.read(y, out);
   Error error;
