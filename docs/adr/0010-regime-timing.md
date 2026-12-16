@@ -17,4 +17,6 @@ command list pairs for the selected buffer policy, and warm each pair before rec
 same numerical admission, timestamp and interleaving rules. Instead of a weighted nomination,
 use each case's paired block speedups. Admit a candidate only if all blocks exceed the
 per-case noise allowance and maximum observed self-comparison drift. Confirm with the
-same rule on the holdout shapes. Fixed-shape timing retains its weighted rule.
+same rule on the holdout shapes without reranking the local shortlists. Only schedules chosen
+in a group can qualify for that group, even when they were also timed in another group.
+Fixed-shape timing retains its weighted rule.

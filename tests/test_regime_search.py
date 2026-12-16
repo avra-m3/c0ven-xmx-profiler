@@ -123,10 +123,14 @@ class Integration(unittest.TestCase):
                     {
                         "case": i,
                         "arm": arm,
-                        "gpu_ns": 100 if r == baseline or arm == 0 else 80,
+                        "gpu_ns": 100
+                        if r == baseline or arm == 0
+                        else 75
+                        if w["regime"] == "token-sweep-small"
+                        else 125,
                         "submit_ns": 300,
                     }
-                    for i in range(len(suites[phase]))
+                    for i, w in enumerate(suites[phase])
                     for _ in range(rounds)
                     for arm in (0, 1, 1, 0)
                 ]
@@ -180,5 +184,18 @@ class Integration(unittest.TestCase):
             self.assertFalse(log["exhaustive"])
             self.assertEqual(evidence["sample_holdout"][0], "holdout")
             self.assertEqual(evidence["sample_holdout"][1], set(result["repeated"]))
-            self.assertTrue((folder / "crossovers.json").is_file())
+            winning = [r for r in result["regimes"] if r["winner"]]
+            self.assertEqual([(r["regime"], r["residency"]) for r in winning], [("token-sweep-small", "hot")])
+            winner = winning[0]["winner"]
+            self.assertEqual(result["repeated"], [winner])
+            self.assertEqual(winning[0]["shortlisted"], [winner])
+            self.assertEqual(result["confirm_limit"], 1)
+            cross = json.loads((folder / "crossovers.json").read_text())
+            self.assertEqual(cross["scope"], result["scope"])
+            for phase in ("exploration", "holdout"):
+                brackets = [r for r in cross["phases"][phase] if r["candidate"] == winner]
+                sweep = [w for w in suites[phase] if w["series"] == "token-sweep"]
+                self.assertEqual(len(brackets), 1)
+                self.assertEqual(brackets[0]["bounds"], [w["tokens"] for w in sweep[:2]])
+                self.assertEqual(brackets[0]["preferred"], [winner, baseline["id"]])
             self.assertTrue((folder / "diagnostics.json").is_file())
