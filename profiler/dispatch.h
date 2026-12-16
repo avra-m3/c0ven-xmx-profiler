@@ -33,6 +33,17 @@ inline void device(ze::Runtime &rt) {
   }
 }
 
+// Flush before each blocking operation: an aborted process loses buffered samples.
+inline long long journal_us() {
+  using namespace std::chrono;
+  return duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+inline void journal(unsigned workload, const char *stage) {
+  if (std::printf("JOURNAL us=%lld case=%u stage=%s\n", journal_us(), workload, stage) < 0 ||
+      std::fflush(stdout) != 0) throw std::runtime_error("cannot write dispatch journal");
+}
+
 // Each pre-recorded pair targets one buffer set. Sample preparation is outside either timestamp.
 inline void measure_ring(ze::Runtime &rt, std::span<ze::List *const> base, std::span<ze::List *const> candidate,
                          ze::EventPool &events, unsigned workload, unsigned rounds,
@@ -51,24 +62,41 @@ inline void measure_ring(ze::Runtime &rt, std::span<ze::List *const> base, std::
     for (unsigned arm : {0u, 1u, 1u, 0u}) {
       const unsigned slot = next++ % base.size();
       auto &list = *(arm ? candidate : base)[slot];
-      if (prepare) prepare(slot);
-      if (restore) restore();
+      auto mark = [&](const char *stage) {
+        if (std::printf("JOURNAL us=%lld case=%u stage=%s phase=%s round=%u step=%u arm=%u slot=%u\n",
+                        journal_us(), workload, stage, round < warm ? "warmup" : "sample",
+                        round < warm ? round : round - warm, (next - 1) % 4, arm, slot) < 0 ||
+            std::fflush(stdout) != 0) throw std::runtime_error("cannot write dispatch journal");
+      };
+      if (prepare) {
+        mark("prepare");
+        prepare(slot);
+      }
+      if (restore) {
+        mark("restore");
+        restore();
+      }
+      mark("reset");
       ZE_CHECK(zeEventHostReset(events[arm]));
+      mark("submit");
       auto start = clock::now();
       list.execute();
       auto submitted = clock::now();
+      mark("wait");
       list.synchronize();
+      mark("timestamp");
       ze_kernel_timestamp_result_t ts{};
       ZE_CHECK(zeEventQueryKernelTimestamp(events[arm], &ts));
       const auto ticks = (ts.global.kernelEnd - ts.global.kernelStart) & mask;
       if (!ticks) throw std::runtime_error("empty kernel timestamp");
-      if (round < warm) continue;
-      double gpu = 1e9 * ticks / props.timerResolution;
-      double host = std::chrono::duration<double, std::nano>(submitted - start).count();
-      std::printf("SAMPLE %u %u %u %.3f %.3f\n", workload, round - warm, arm, gpu, host);
+      if (round >= warm) {
+        double gpu = 1e9 * ticks / props.timerResolution;
+        double host = std::chrono::duration<double, std::nano>(submitted - start).count();
+        std::printf("SAMPLE %u %u %u %.3f %.3f\n", workload, round - warm, arm, gpu, host);
+      }
+      mark("done");
     }
   }
-  std::fflush(stdout);
 }
 
 inline void measure(ze::Runtime &rt, ze::List &base, ze::List &candidate, ze::EventPool &events,

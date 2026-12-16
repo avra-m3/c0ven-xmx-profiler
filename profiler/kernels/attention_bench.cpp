@@ -41,6 +41,8 @@ int main(int argc, char **argv) {
     std::mt19937 rng(5);
     std::normal_distribution<float> normal(0.0f, 1.0f);
     // INPUTS_FROM_REFERENCE
+    const unsigned workload = (i - 5) / 4;
+    profile::journal(workload, "upload");
     auto dev = [&](const auto &data) {
       size_t bytes = data.size() * sizeof(data[0]);
       void *dst = rt.alloc_device(card, bytes);
@@ -52,6 +54,7 @@ int main(int argc, char **argv) {
     auto *pp = static_cast<PromptPlan *>(rt.alloc_host(sizeof(PromptPlan)));
     *pp = {n, pos0, 0, 0};
     L.synchronize();
+    profile::journal(workload, "uploaded");
     {
       ze::EventPool events(rt, 2, true);
       ze::List a(rt, queue), b(rt, queue);
@@ -64,7 +67,7 @@ int main(int argc, char **argv) {
       };
       record(a, baseline, Q_ATT_XMX_SG, 0);
       record(b, candidate, candidate_sg, 1);
-      profile::measure(rt, a, b, events, (i - 5) / 4, rounds);
+      profile::measure(rt, a, b, events, workload, rounds);
     }
     for (auto p : {dkh, dvh, dqt, dQ, dcells, dn, out}) rt.free(p);
     rt.free(pp);
