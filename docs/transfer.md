@@ -14,7 +14,9 @@ python3 transfer.py validate /out/model.json /out/trace.json --out /out/validati
 
 Export reads the completed regime decision, its ranks and the timing suite. Keep
 these private artifacts intact. A trial with no confirmed schedule produces a
-model that retains production. The resulting JSON contains no executable code.
+model that retains production and records any reserved, unmeasured holdout.
+The reader checks schedule identities, digests and paired evidence for internal
+consistency; an exported model is not signed. The resulting JSON contains no executable code.
 Keep model files, traces and reports private.
 
 The model applies only to its exact scope: architecture, chip, kernel, engine
@@ -31,11 +33,12 @@ workload under `workloads`. Each entry has a `shape` object:
 
 - Use the adapter's workload fields and units. Include the same execution
   controls, such as `residency` and `ring_slots`, as the sampled workloads.
+  Unknown fields, missing fields and wrong types are rejected.
 - Omit `regime` to let the model find a matching sampled regime. A supplied label
   limits matching to that regime. Changing the label does not change whether a
   workload is unseen.
-- The fields `weight`, `working_set_bytes`, `reference_groups` and `weight_bytes`
-  are derived annotations and do not identify a workload. The trace's frequency
+- The fields `weight`, `working_set_bytes`, `reference_groups`, `weight_bytes`
+  and `series` are annotations and do not identify a workload. The trace's frequency
   does not change any metric or recommendation.
 
 For example, a dense trace request has this structure. Replace the scope with
@@ -95,8 +98,8 @@ evidence has no confirmed alternative. `outside_support` means no measured
 point or sampled region applies. `ambiguous_support` means more than one
 sampled region applies; the model does not break that tie.
 
-Validation excludes workloads sampled in either original suite from its unseen
-statistics. The comparison set is the schedules observed in a trace workload,
+Validation excludes workloads from either original suite, including reserved
+holdout workloads, from its unseen statistics. The comparison set is the schedules observed in a trace workload,
 not the complete search space. Score a row only when it includes production,
 the recommended schedule and at least two distinct measured schedules. A hit
 matches the smallest observed median. Regret is the selected median divided by

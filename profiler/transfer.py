@@ -1,11 +1,13 @@
 """A scoped lookup model and independent validation for paired regime measurements."""
 
 from collections import Counter
-from math import isfinite
 from statistics import median
 
+from profiler.spec import schedule_id
+
 _SCHEMA = 1
-_DERIVED = {"weight", "working_set_bytes", "reference_groups", "weight_bytes"}
+_DERIVED = {"weight", "working_set_bytes", "reference_groups", "weight_bytes", "series"}
+_PHASES = {"exploration", "holdout", "reserved_holdout"}
 
 
 def _record(value: object, label: str) -> dict:
@@ -66,19 +68,28 @@ def _key(workload: dict) -> tuple:
 def _measurement(case: dict) -> dict:
     median_a = _positive(case["baseline_ns"])
     median_b = _positive(case["candidate_ns"])
-    low, high = map(_positive, case["paired_range"])
+    low, high = map(_positive, _list(case["paired_range"], "paired range"))
     noise = case["noise"]
     if (
         type(noise) not in (float, int)
-        or not isfinite(noise)
-        or noise < 0
+        or not 0 <= noise <= 1e15
+        or type(case["samples_per_arm"]) is not int
+        or case["samples_per_arm"] < 6
         or low > high
         or case["unstable"] is not False
         or case["regression"] is not False
         or min(median_a / median_b, low) <= 1 + noise
     ):
         raise ValueError("regime winner lacks a stable paired win")
-    return {"baseline_ns": median_a, "candidate_ns": median_b, "paired_range": [low, high]}
+    return {
+        "baseline_ns": median_a,
+        "candidate_ns": median_b,
+        "paired_range": [low, high],
+        "noise": noise,
+        "samples_per_arm": case["samples_per_arm"],
+        "unstable": False,
+        "regression": False,
+    }
 
 
 def _scope(scope: dict) -> dict:
@@ -91,6 +102,73 @@ def _scope(scope: dict) -> dict:
     if type(gpu["device_id"]) is not int or not 0 < gpu["device_id"] <= 0xFFFFFFFF:
         raise ValueError("scope requires a numeric GPU device ID")
     return scope
+
+
+def _schema(workload: dict) -> dict[str, type]:
+    return {k: type(v) for k, v in workload.items() if k != "regime"}
+
+
+def _check_model(model: dict) -> dict[str, type]:
+    _scope(model["scope"])
+    if type(model["schema"]) is not int or model["schema"] != _SCHEMA:
+        raise ValueError("unsupported transfer model schema")
+    prod = _label(model["production"])
+    schedules = _record(model["schedules"], "schedules")
+    instructions = _record(model["instructions"], "instructions")
+    if prod not in schedules or schedules.keys() != instructions.keys():
+        raise ValueError("model needs a baseline and a digest for every schedule")
+    baseline_params = _record(schedules[prod], "baseline schedule parameters")
+    for sid, params in schedules.items():
+        params = _record(params, "schedule parameters")
+        if (
+            params.keys() != baseline_params.keys()
+            or any(not k or type(v) is not int for k, v in params.items())
+            or sid != schedule_id(model["scope"]["kernel"], params)
+        ):
+            raise ValueError("schedule ID does not match its parameters")
+        _digest(instructions[sid])
+
+    axes = [_label(a) for a in _list(model["axes"], "axes")]
+    if len(set(axes)) != len(axes):
+        raise ValueError("expected distinct workload axes")
+    seen = set()
+    groups = {}
+    schema = None
+    present = set()
+    for point in _list(model["workloads"], "model workloads"):
+        _record(point, "model workload")
+        w = _workload(point["shape"])
+        fields = _schema(w)
+        if w != point["shape"] or (schema is not None and fields != schema):
+            raise ValueError("model workload fields and types must match")
+        schema = fields
+        if any(schema.get(axis) is not int for axis in axes):
+            raise ValueError("workload axes must be integer dimensions")
+        key = _key(w)
+        phase, sid = point["phase"], point["schedule"]
+        if phase not in _PHASES or key in seen:
+            raise ValueError("invalid phase or duplicate workload")
+        present.add(phase)
+        seen.add(key)
+        groups.setdefault(_region(w), []).append((phase, sid))
+        if sid is None:
+            if point["measurement"] is not None:
+                raise ValueError("unconfirmed workload has winner measurements")
+            continue
+        if sid == prod or sid not in schedules or phase == "reserved_holdout":
+            raise ValueError("invalid workload schedule")
+        evidence = _record(point["measurement"], "paired measurement")
+        if _measurement(evidence) != evidence:
+            raise ValueError("unexpected paired measurement fields")
+
+    for rows in groups.values():
+        phases = {p for p, _ in rows}
+        ids = {sid for _, sid in rows}
+        if ids != {None} and (len(ids) != 1 or phases != {"exploration", "holdout"}):
+            raise ValueError("regime winner needs consistent evidence in both phases")
+    if "exploration" not in present or len(present) != 2:
+        raise ValueError("model needs exploration and one holdout phase")
+    return schema
 
 
 def build_model(
@@ -106,7 +184,8 @@ def build_model(
     Scope is the measured target, GPU and build identity. Production is its baseline
     schedule ID. Axes lists workload fields eligible for bounded interpolation.
     Phases maps exploration and holdout to rank artifacts with matching scopes,
-    workloads and rows; decisions are the corresponding regime decisions.
+    workloads and rows; decisions are the corresponding regime decisions. An
+    unmeasured holdout supplies its reserved workloads and no rank rows.
     Instructions maps all ranked IDs to their compared ISA SHA-256 digests.
 
     Return a JSON-compatible model. Unconfirmed regions have no alternative.
@@ -126,7 +205,7 @@ def build_model(
         "axes": axes,
         "schedules": {},
         "workloads": [],
-        "instructions": {sid: _digest(digest) for sid, digest in instructions.items()},
+        "instructions": {},
     }
     seen = {}
     for phase in ("exploration", "holdout"):
@@ -137,10 +216,12 @@ def build_model(
         rows = {r["id"]: r for r in rank["rows"]}
         if len(rows) != len(rank["rows"]) or any(sid not in instructions for sid in rows):
             raise ValueError("ranked IDs are duplicated or missing instruction digests")
-        if (phase == "exploration" or cases or rows) and production not in rows:
+        reserved = phase == "holdout" and not rows
+        if not reserved and production not in rows:
             raise ValueError("expected distinct ranked IDs and a baseline")
         for sid, row in rows.items():
             params = row["parameters"]
+            model["instructions"][sid] = _digest(instructions[sid])
             if model["schedules"].setdefault(sid, params) != params:
                 raise ValueError("schedule parameters changed across phases")
             if len(row["cases"]) != len(cases):
@@ -148,31 +229,29 @@ def build_model(
         for i, raw in enumerate(cases):
             w = _workload(raw)
             region = _region(w)
-            if region not in chosen or any(type(w.get(axis)) is not int for axis in axes):
-                raise ValueError("expected a decision and numeric axis values for each workload")
+            if phase == "exploration" and region not in chosen:
+                raise ValueError("expected a decision for each exploration workload")
             if _key(w) in seen:
                 raise ValueError("duplicate workload or overlap between exploration and holdout")
             seen[_key(w)] = phase
-            sid = chosen[region]["winner"]
+            choice = chosen.get(region)
+            sid = choice["winner"] if choice is not None else None
             if sid is not None and (
                 sid == production
-                or chosen[region]["status"] != "confirmed"
-                or chosen[region]["parameters"] != rows[sid]["parameters"]
+                or sid not in rows
+                or choice["status"] != "confirmed"
+                or choice["parameters"] != rows[sid]["parameters"]
             ):
                 raise ValueError("inconsistent regime winner")
             model["workloads"].append(
                 {
                     "shape": w,
-                    "phase": phase,
+                    "phase": "reserved_holdout" if reserved else phase,
                     "schedule": sid,
                     "measurement": _measurement(rows[sid]["cases"][i]) if sid is not None else None,
                 }
             )
-    supported = {_region(row["shape"]) for row in model["workloads"] if row["phase"] == "holdout"} & {
-        _region(row["shape"]) for row in model["workloads"] if row["phase"] == "exploration"
-    }
-    if any(entry["winner"] and key not in supported for key, entry in chosen.items()):
-        raise ValueError("regime winner needs evidence in both phases")
+    _check_model(model)
     return model
 
 
@@ -230,13 +309,16 @@ def _read(model: dict, trace: dict) -> list[dict]:
         or _scope(model["scope"]) != _scope(trace["scope"])
     ):
         raise ValueError("trace and model must have the same supported schema and scope")
+    schema = _check_model(model)
     out = []
     seen = set()
     for row in _list(trace["workloads"], "trace workloads"):
         w = _workload(row["shape"], training=False)
         k = _key(w)
-        if k in seen or any(type(w.get(axis)) is not int for axis in model["axes"]):
-            raise ValueError("expected unique workloads and numeric axis values")
+        if _schema(w) != schema:
+            raise ValueError("trace workload fields and types must match the model")
+        if k in seen:
+            raise ValueError("expected unique trace workloads")
         seen.add(k)
         out.append({**row, "shape": w})
     if not out:
@@ -284,7 +366,7 @@ def validate(model: dict, trace: dict) -> dict:
     Invalid inputs raise ValueError or KeyError.
     """
     report = recommend(model, trace)
-    trained = {_key(row["shape"]) for row in model["workloads"]}
+    trained = {_key(row["shape"]): row["phase"] for row in model["workloads"]}
     counts = Counter()
     policy = []
     alternatives = []
@@ -293,7 +375,7 @@ def validate(model: dict, trace: dict) -> dict:
         counts[row["kind"]] += 1
         observed = _observe(query.get("observations", {}), model["instructions"])
         if _key(shape) in trained:
-            row["score"] = "used_by_model"
+            row["score"] = "reserved_holdout" if trained[_key(shape)] == "reserved_holdout" else "used_by_model"
             continue
         counts["unseen"] += 1
         if row["kind"] not in ("outside_support", "ambiguous_support"):

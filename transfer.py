@@ -41,16 +41,21 @@ def _export(folder: Path) -> dict:
     b = (
         _json(folder.with_name(folder.name + "_holdout") / "ranking.json")
         if decision["repeated"]
-        else {"phase": "holdout", "scope": scope, "rows": [], "workloads": []}
+        else {"phase": "holdout", "scope": scope, "rows": [], "workloads": suites["holdout"]}
     )
     if (
         a["phase"] != "exploration"
         or a["workloads"] != suites["exploration"]
         or b["phase"] != "holdout"
-        or (decision["repeated"] and b["workloads"] != suites["holdout"])
+        or b["workloads"] != suites["holdout"]
     ):
         raise ValueError("the rank does not match the timing suite")
-    groups = regimes.decide(a["rows"], b["rows"], decision["production"], a["workloads"], b["workloads"])
+    production = decision["production"]
+    shortlists = regimes.shortlists(a["rows"], production, a["workloads"], decision["confirm_limit"])
+    repeated = list(dict.fromkeys(sid for ids in shortlists.values() for sid in ids))
+    if decision["repeated"] != repeated or (repeated and {row["id"] for row in b["rows"]} != {production, *repeated}):
+        raise ValueError("the holdout ranks do not match the exploration shortlist")
+    groups = regimes.decide(a["rows"], b["rows"], production, a["workloads"], b["workloads"], shortlisted=shortlists)
     if groups != decision["regimes"]:
         raise ValueError("the regime decision does not match its ranks")
     return transfer.build_model(

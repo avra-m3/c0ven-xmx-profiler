@@ -7,8 +7,9 @@ import unittest
 from pathlib import Path
 
 from profiler import regimes, transfer
+from profiler.registry import ADAPTERS
+from profiler.spec import schedule_id
 
-_DIGESTS = {"A": "a" * 64, "B": "b" * 64, "C": "c" * 64}
 _SCOPE = {
     "architecture": "xe2",
     "chip": "bmg-g21",
@@ -16,6 +17,10 @@ _SCOPE = {
     "revision": "fixture",
     "gpu": {"driver": "test", "ip": "20.1.0", "device_id": 42},
 }
+
+A, B, C = (schedule_id(_SCOPE["kernel"], {"tile": n}) for n in range(3))
+_DIGESTS = {A: "a" * 64, B: "b" * 64, C: "c" * 64}
+_LABELS = {"A": A, "B": B, "C": C}
 
 
 def _shape(tokens: int, residency: str = "streaming", **fields: int) -> dict:
@@ -37,6 +42,7 @@ def _phase(n: int, ns: int) -> dict:
         "speedup": 100 / ns,
         "paired_range": [1.2, 1.4],
         "noise": 0.01,
+        "samples_per_arm": 6,
         "unstable": False,
         "regression": False,
     }
@@ -45,16 +51,16 @@ def _phase(n: int, ns: int) -> dict:
         "scope": copy.deepcopy(_SCOPE),
         "workloads": [{**_shape(n), "weight": 1, "working_set_bytes": 10000}],
         "rows": [
-            {"id": "A", "parameters": {"tile": 0}, "cases": [case]},
-            {"id": "B", "parameters": {"tile": 1}, "cases": [case]},
+            {"id": A, "parameters": {"tile": 0}, "cases": [case]},
+            {"id": B, "parameters": {"tile": 1}, "cases": [case]},
         ],
     }
 
 
-def _export(ns: int = 80, winner: str | None = "B", holdout: int = 100) -> dict:
+def _export(ns: int = 80, winner: str | None = B, holdout: int = 100) -> dict:
     return transfer.build_model(
         _SCOPE,
-        "A",
+        A,
         ("tokens",),
         {"exploration": _phase(10, 75), "holdout": _phase(holdout, ns)},
         [
@@ -71,7 +77,7 @@ def _export(ns: int = 80, winner: str | None = "B", holdout: int = 100) -> dict:
 
 
 def _observations(**arms):
-    return {sid: {"instructions": _DIGESTS[sid], "gpu_ns": ns} for sid, ns in arms.items()}
+    return {_LABELS[sid]: {"instructions": _DIGESTS[_LABELS[sid]], "gpu_ns": ns} for sid, ns in arms.items()}
 
 
 def _trace(*rows: dict) -> dict:
@@ -94,7 +100,7 @@ class TransferTest(unittest.TestCase):
         )
         rows = report["workloads"]
         self.assertEqual([r["kind"] for r in rows], ["measured", "estimated"] + ["outside_support"] * 4)
-        self.assertEqual([r["schedule"] for r in rows], ["B", "B", "A", "A", "A", "A"])
+        self.assertEqual([r["schedule"] for r in rows], [B, B, A, A, A, A])
         self.assertEqual(rows[0]["baseline_ns"], 100)
         self.assertNotIn("candidate_ns", rows[1])
         self.assertEqual(rows[1]["estimated_speedup"], 1.25)
@@ -103,7 +109,7 @@ class TransferTest(unittest.TestCase):
         model = _export(winner=None)
         row = transfer.recommend(model, _trace({"shape": _shape(90)}))["workloads"][0]
         self.assertEqual(row["kind"], "no_confirmed_win")
-        self.assertEqual(row["schedule"], "A")
+        self.assertEqual(row["schedule"], A)
 
     def test_refuse_unsafe_evidence(self):
         with self.assertRaisesRegex(ValueError, "stable paired"):
@@ -168,7 +174,7 @@ class TransferTest(unittest.TestCase):
 
     def test_reject_wrong_instruction_stream(self):
         evidence = _observations(A=[100] * 6, B=[50] * 6)
-        evidence["B"]["instructions"] = _DIGESTS["C"]
+        evidence[B]["instructions"] = _DIGESTS[C]
         with self.assertRaisesRegex(ValueError, "instruction digest"):
             transfer.validate(_export(), _trace({"shape": _shape(60), "observations": evidence}))
 
@@ -181,10 +187,18 @@ class TransferTest(unittest.TestCase):
             "hardware": hw,
             "scope": _SCOPE,
             "suite": "regimes",
-            "production": "A",
-            "repeated": ["B"],
+            "production": A,
+            "repeated": [B],
+            "confirm_limit": 1,
             "coverage": {"instructions": _DIGESTS},
-            "regimes": regimes.decide(a["rows"], b["rows"], "A", a["workloads"], b["workloads"]),
+            "regimes": regimes.decide(
+                a["rows"],
+                b["rows"],
+                A,
+                a["workloads"],
+                b["workloads"],
+                shortlisted={("wide", "streaming"): [B]},
+            ),
         }
         with tempfile.TemporaryDirectory() as name:
             run = Path(name)
@@ -203,13 +217,93 @@ class TransferTest(unittest.TestCase):
             self.assertEqual(model["axes"], ["k", "rows", "tokens"])
             row = transfer.recommend(model, _trace({"shape": _shape(80)}))["workloads"][0]
             self.assertEqual(row["kind"], "estimated")
-            self.assertEqual(row["schedule"], "B")
-            decision["regimes"][0]["winner"] = "A"
+            self.assertEqual(row["schedule"], B)
+            decision["regimes"][0]["winner"] = A
             (first / "decision.json").write_text(json.dumps(decision))
             result = subprocess.run((*cmd[:-1], str(run / "rejected.json")), capture_output=True, check=False)
             self.assertEqual(result.returncode, 2)
             self.assertIn(b"regime decision does not match", result.stderr)
             self.assertFalse((run / "rejected.json").exists())
+
+    def test_real_suite_with_holdout_only_case_exports(self):
+        hw = regimes.HardwareEnvelope(1 << 20, 8)
+        suites = ADAPTERS["gemm-f16"].regimes.generate(hw)
+        explore, held = (suites[phase] for phase in ("exploration", "holdout"))
+        exploration_groups = set(map(regimes.group, explore))
+        unseen = next(w for w in held if regimes.group(w) not in exploration_groups)
+        for repeated in (True, False):
+            with self.subTest(repeated=repeated), tempfile.TemporaryDirectory() as name:
+                run = Path(name)
+                first = run / "trials" / "search"
+                second = first.with_name("search_holdout")
+                first.mkdir(parents=True)
+                second.mkdir()
+                a, b = _phase(10, 75), _phase(100, 80)
+                for rank, cases in ((a, explore), (b, held)):
+                    rank["workloads"] = cases
+                    for row in rank["rows"]:
+                        row["cases"] *= len(cases)
+                if not repeated:
+                    a["rows"] = a["rows"][:1]
+                    b["rows"] = []
+                shortlists = regimes.shortlists(a["rows"], A, explore, 1)
+                decision = {
+                    "hardware": {"l2_bytes": hw.l2_bytes, "parallel_groups": hw.parallel_groups},
+                    "scope": _SCOPE,
+                    "suite": "regimes",
+                    "production": A,
+                    "repeated": [B] if repeated else [],
+                    "confirm_limit": 1,
+                    "coverage": {"instructions": _DIGESTS},
+                    "regimes": regimes.decide(a["rows"], b["rows"], A, explore, held, shortlisted=shortlists),
+                }
+                (run / "timing.json").write_text(json.dumps({"hardware": decision["hardware"], "suites": suites}))
+                (first / "decision.json").write_text(json.dumps(decision))
+                (first / "ranking.json").write_text(json.dumps(a))
+                if repeated:
+                    (second / "ranking.json").write_text(json.dumps(b))
+                out = run / "model.json"
+                script = Path(__file__).resolve().parents[1] / "transfer.py"
+                subprocess.run(
+                    (sys.executable, str(script), "export", str(first), "--out", str(out)),
+                    check=True,
+                    capture_output=True,
+                )
+                model = json.loads(out.read_text())
+                trace_shape = {k: v for k, v in unseen.items() if k != "series"}
+                result = transfer.validate(model, _trace({"shape": trace_shape}))
+                row = result["workloads"][0]
+                self.assertEqual((row["schedule"], row["kind"]), (A, "no_confirmed_win"))
+                self.assertEqual(row["score"], "used_by_model" if repeated else "reserved_holdout")
+                self.assertEqual(result["summary"]["unseen"], 0)
+
+    def test_reject_model_tampering(self):
+        for edit, message in (
+            (lambda m: m.update(production="unknown"), "baseline"),
+            (lambda m: m["workloads"][0].update(schedule="NEVER_MEASURED"), "workload schedule"),
+            (lambda m: m["schedules"][B].update(tile=10), "schedule ID"),
+            (lambda m: m["instructions"].update({B: "bad digest"}), "SHA-256"),
+            (lambda m: m["workloads"][0].update(phase="unknown"), "phase"),
+            (lambda m: m["workloads"][1].update(schedule=None, measurement=None), "both phases"),
+            (lambda m: m["workloads"][0]["measurement"].update(paired_range=[0.5, 1.5]), "stable paired"),
+            (lambda m: m["workloads"][0]["measurement"].update(schedule="NEVER_MEASURED"), "measurement fields"),
+            (lambda m: m["workloads"][0]["shape"].update(forged=2), "fields"),
+        ):
+            with self.subTest(message=message):
+                model = _export()
+                edit(model)
+                with self.assertRaisesRegex(ValueError, message):
+                    transfer.recommend(model, _trace({"shape": _shape(10)}))
+
+    def test_trace_metadata_does_not_affect_seen_status(self):
+        known = _shape(10, series="other", weight=100, weight_bytes=1)
+        known["regime"] = "other"
+        result = transfer.validate(_export(), _trace({"shape": known}))
+        self.assertEqual(result["summary"]["unseen"], 0)
+        self.assertEqual(result["workloads"][0]["score"], "used_by_model")
+        for shape in (_shape(10, extra=1), {k: v for k, v in _shape(10).items() if k != "ring_slots"}):
+            with self.assertRaisesRegex(ValueError, "fields"):
+                transfer.validate(_export(), _trace({"shape": shape}))
 
     def test_cli_round_trip_and_no_overwrites(self):
         script = Path(__file__).resolve().parents[1] / "transfer.py"
