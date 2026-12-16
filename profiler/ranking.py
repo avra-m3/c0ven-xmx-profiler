@@ -135,17 +135,21 @@ def by_shape(first: list[dict], repeat: list[dict], production: str, workloads: 
 def search_edges(rows: list[dict], winners: set[str]) -> dict[str, dict[str, str]]:
     """Label winning IDs at the low or high end of each varied parameter in timed rows.
 
-    Exclude compiler policies 0 and 1 from expansion bounds.
+    Compute bounds per tile, excluding compiler policies 0 and 1.
     Rows must contain IDs and a common set of integer parameters. Ignore unknown IDs
     and omit winners with no boundary values. Empty input returns an empty mapping.
     """
     if not rows:
         return {}
+    if "tile" in rows[0]["parameters"]:
+        groups = {}
+        for row in rows:
+            params = dict(row["parameters"])
+            groups.setdefault(params.pop("tile"), []).append({"id": row["id"], "parameters": params})
+        return {key: value for group in groups.values() for key, value in search_edges(group, winners).items()}
     bounds = {}
     for name in rows[0]["parameters"]:
         values = {row["parameters"][name] for row in rows}
-        if name == "tile":
-            continue
         if name == "unroll":
             values -= {0, 1}
         if len(values) > 1:

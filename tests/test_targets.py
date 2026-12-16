@@ -20,6 +20,21 @@ class Targets(unittest.TestCase):
         self.gpu = {"ip": "20.1.0", "device_id": 1, "driver": "42"}
         self.params = {"sg": 8, "k": 2, "v": 4}
 
+    def test_alias_only_is_inconclusive(self):
+        plan = list(candidates(QWEN4, [self.params]))
+        coverage = benchmark._coverage(
+            {**self.manifest, "plan": plan}, [{**plan[0], "isa": {"through_eot_sha256": "a"}}]
+        )
+        self.assertEqual(coverage["independent_alternatives"], 0)
+        self.assertEqual(coverage["planned_not_timed"], [plan[1]["id"]])
+
+    def test_per_tile_edges(self):
+        rows = [
+            {"id": str(i), "parameters": {"tile": t, "unroll": u}}
+            for i, (t, u) in enumerate(((0, 2), (0, 6), (1, 2), (1, 8)))
+        ]
+        self.assertEqual(ranking.search_edges(rows, {"1"}), {"1": {"unroll": "high"}})
+
     def test_scope(self):
         with self.assertRaises(ValueError):
             target(replace(QWEN4, architecture="other"), self.chip)
@@ -106,11 +121,17 @@ class Targets(unittest.TestCase):
                         ),
                     }
                 )
+            self.manifest["plan"] = rows
+            for r in reports:
+                r["isa"]["through_eot_sha256"] = "same"
             self.enterContext(patch("sys.argv", ["benchmark.py", "measure", tmp, "--launcher", "example"]))
             self.enterContext(patch("benchmark.timing._baseline", return_value=(self.manifest, rows[0], root)))
             self.enterContext(patch("benchmark.timing.measure", return_value=reports))
             self.assertEqual(benchmark._main(), 0)
             result = json.loads((folder / "decision.json").read_text())
+            self.assertEqual(result["coverage"]["independent_alternatives"], 1)
+            self.assertEqual(result["coverage"]["not_requested"], 126)
+            self.assertEqual(set(result["coverage"]["instructions"].values()), {"same"})
             self.assertEqual(result["scope"]["gpu"], self.gpu)
             self.assertEqual(result["nominee"], rows[1]["id"])
             self.assertEqual(result["shapes"][0]["parameters"], self.params)

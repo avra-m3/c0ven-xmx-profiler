@@ -7,7 +7,22 @@ from subprocess import CalledProcessError
 from profiler import ranking, report, timing
 from profiler.offline import _write
 from profiler.registry import KERNELS
+from profiler.spec import candidates
 from profiler.targets import measured_scope, target
+
+
+def _coverage(manifest: dict, first: list[dict]) -> dict:
+    kernel = KERNELS[manifest["kernel"]]
+    grid = {r["id"] for r in candidates(kernel) if not r["rejected"]}
+    planned = {r["id"] for r in manifest["plan"] if not r["rejected"]}
+    timed = {r["id"] for r in first}
+    return {
+        "grid": len(grid),
+        "not_requested": len(grid - planned),
+        "planned_not_timed": sorted(planned - timed),
+        "independent_alternatives": len(timed) - 1,
+        "instructions": {r["id"]: r["isa"]["through_eot_sha256"] for r in first},
+    }
 
 
 def _main() -> int:
@@ -71,8 +86,9 @@ def _main() -> int:
             "repeated": top,
             "nominee": winner,
             "shapes": shapes,
+            "coverage": _coverage(manifest, first),
             "compiler_policies": {
-                r["id"]: ("production" if r["parameters"]["unroll"] == 0 else "disable-unroll")
+                r["id"]: ("compiler-default" if r["parameters"]["unroll"] == 0 else "disable-unroll")
                 for r in ranked
                 if r["parameters"].get("unroll") in (0, 1)
             },
@@ -82,7 +98,17 @@ def _main() -> int:
             params = {r["id"]: r["parameters"] for r in ranked}
             _write(folder / "chip-hints.json", {**chip, "candidates": [params[key] for key in top]})
         _write(folder / "decision.json", decision)
-        print("Validate " + winner if winner else "Retain production: no confirmed improvement")
+        coverage = decision["coverage"]
+        if not coverage["independent_alternatives"]:
+            print("Inconclusive: no independent alternative timed")
+        else:
+            print(
+                "Validate " + winner if winner else "Retain production: no confirmed improvement among timed schedules"
+            )
+        if coverage["not_requested"] or coverage["planned_not_timed"]:
+            print("Partial grid: see coverage in decision.json and check aliases and screen rejections")
+        if decision["search_edges"]:
+            print("Boundary winner: check search_edges before extending the grid")
         return 0
     except (ValueError, KeyError, OSError, CalledProcessError) as exc:
         parser.error(str(exc))

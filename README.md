@@ -243,9 +243,14 @@ flags follow the [timing rules](docs/adr/0004-kernel-timing.md). The repeat tria
 A null nominee in `decision.json` means retain production across the workload mix. A shape can still
 have a winner. A shape winner beat production in both trials. The trials do not compare every
 candidate directly with every other candidate. `search_edges` lists winning IDs at the low or high
-end of a parameter varied in the first timed trial. `compiler_policies` identifies production and
-disabled unrolling separately. Only explicit expansions count towards the numeric bounds. Check rejected schedules and their memory use
+end of a parameter varied in the first timed trial. `compiler_policies` identifies compiler-default and
+disabled unrolling separately. Only explicit expansions count towards the numeric bounds for each tile. Check rejected schedules and their memory use
 before extending that range. Nomination does not install a kernel.
+
+The decision's `coverage` counts legal grid points and those not requested. Match `planned_not_timed`
+IDs to `aliases.json` and the screen rejections. Zero `independent_alternatives` makes the trial
+inconclusive. Compare the `instructions` hashes across trials to find shared instruction streams.
+Identical code can have different launches or workloads. A full grid is not proof of optimality.
 
 After interruption, repeat the command with `--resume` in the same environment. The profiler repeats
 the production self-comparison and checks the device and driver before accepting saved pairs. A new
