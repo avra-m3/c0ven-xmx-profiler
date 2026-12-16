@@ -23,6 +23,7 @@ class Native:
     schedule and control. fixture supplies a C++ run_case function. shapes are
     ordered integer arguments. objects lists host targets, family the provider
     file and extra_sources the additional C++ paths relative to core/tests.
+    factors lists permitted loop policies and expansions.
     estimate supplies logical work per shape.
     prefix and suffix guard the change in shared device source. defines supplies fixture-only macros.
     """
@@ -42,6 +43,7 @@ class Native:
     prefix: str = ""
     suffix: str = ""
     defines: str = ""
+    factors: tuple[int, ...] = (0, 1, 2, 4, 6, 8)
 
 
 def _rewrite(path: Path, old: str, new: str) -> None:
@@ -115,6 +117,7 @@ def _configure(spec: Native, src: Path, ip: str, control: bool) -> None:
     with (tests / "CMakeLists.txt").open("a") as f:
         f.write(f"""
 add_executable(profile_check EXCLUDE_FROM_ALL profile_check.cpp ../ze/ze.cpp {" ".join(spec.extra_sources)})
+target_include_directories(profile_check PRIVATE ${{ENGINE_GGML_SRC_DIR}})
 target_link_libraries(profile_check PRIVATE engine_core_build engine_ggml engine_warnings)
 add_dependencies(profile_check kernel_{spec.module})
 """)
@@ -148,7 +151,7 @@ def native(spec: Native) -> Adapter:
         module=spec.module,
         entry=spec.entry,
         objects=spec.objects,
-        axes={"unroll": (0, 1, 2, 4, 6, 8)},
+        axes={"unroll": spec.factors},
         baseline={"unroll": 0},
         constraints=lambda _: [],
         apply=partial(_apply, spec),

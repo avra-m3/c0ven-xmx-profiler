@@ -36,6 +36,7 @@ def _inputs(run: Path, manifest: dict, row: dict) -> dict[str, bytes]:
     files["core/tests/dispatch.h"] = Path(__file__).with_name("dispatch.h").read_bytes()
     files["core/tests/CMakeLists.txt"] += f"""
 add_executable(profile_bench EXCLUDE_FROM_ALL profile_bench.cpp ../ze/ze.cpp {" ".join(adapter.extra_sources)})
+target_include_directories(profile_bench PRIVATE ${{ENGINE_GGML_SRC_DIR}})
 target_link_libraries(profile_bench PRIVATE engine_core_build engine_ggml engine_warnings)
 """.encode()
     return files

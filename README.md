@@ -30,7 +30,7 @@ non-integer values are input errors.
 ## Fixed-launch kernels
 
 These kernels keep the production launch. `unroll` is 0 for the original source, 1 to request no compiler
-unrolling, or 2, 4, 6 or 8 to expand successive iterations with a tail check. The compiler may emit the
+unrolling, or 2, 4, 6 or 8 to expand successive iterations with a tail check. Expert products also accept 10, 12 and 16. The compiler may emit the
 same instructions for different schedules. The screen requires SIMD16, a GRF allocation,
 DPAS and no reported spills or private memory. The check and paired driver use the same seeded
 inputs in device memory. Only the check reads results back for comparison. These families have no
@@ -38,8 +38,9 @@ served worker.
 
 | Kernel name | Native module | Operation |
 | --- | --- | --- |
-| `moe-gate-up-q4-k-runs`, `moe-down-q4-k-runs` | `qgemm_q4_k` | Cached fused gate/up or down |
-| `moe-gate-up-q4-k-file`, `moe-down-q4-k-file` | `qgemm_q4_k_file` | File-layout fused gate/up or down |
+| `moe-gate-up-TYPE-runs`, `moe-down-TYPE-runs` | `qgemm_TYPE` | Cached fused gate/up or down |
+| `moe-gate-up-TYPE-file`, `moe-down-TYPE-file` | `qgemm_TYPE_file` | File-layout fused gate/up or down |
+| `moe-gate-up-TYPE-{runs,file}-wide` | Append `_wide` | Gate/up with 160 work-items |
 | `gemm-f16`, `gemm-bf16` | `gemm_f16`, `gemm_bf16` | Dense products |
 | `gemm-bf16-t4n1`, `gemm-bf16-t4n2`, `gemm-bf16-t4n2s9`, `gemm-bf16-t4n2s11` | `gemm_bf16_t4n1`, `gemm_bf16_t4n2`, `gemm_bf16_t4n2s9`, `gemm_bf16_t4n2s11` | Short BF16 tiles |
 | `flash-next-index-score` | `qwen4exp_attn` | Prompt block scores, `p_idx_score_xmx` |
@@ -59,10 +60,13 @@ float and half outputs, SiLU and sigmoid.
 The reference takes a double-precision dot product of the rounded inputs. The change applies to the
 K loop of the selected module. Each tile uses its own production launch and baseline. The control negates the result.
 
-[Expert shapes](profiler/kernels/expert_family.py) cover partial, full and mixed assignment tiles for
-a single expert. The reference multiplies ggml-dequantised Q4_K weights in double precision and
-applies SwiGLU for gate/up. The control negates the output. File layout uses synthetic blocks, not
-model files. For example:
+[Expert shapes](profiler/kernels/expert_family.py) use each of the 19 weight formats in both layouts.
+Spell the type in lowercase, with hyphens for the CLI and underscores for the module. Wide gate/up
+accepts iq2-s in either layout and iq3-s and iq3-xxs in runs layout. Wide down is outside dispatch.
+The fixtures cover partial and full tiles and a skewed three-expert case with reversed slots.
+Each expert has a separate error bound against ggml dequantisation and double-precision products
+with SwiGLU for gate/up. The control negates the output. File layout uses synthetic blocks.
+For example:
 
 ```sh
 python3 tune.py moe-gate-up-q4-k-runs --plan

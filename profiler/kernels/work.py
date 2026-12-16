@@ -9,11 +9,15 @@ def dense(shape: dict, precision: str) -> Work:
     return Work(precision, 2 * m * n * k, 2 * (m + n) * k + (2 if shape.get("half") else 4) * m * n)
 
 
-def expert(shape: dict, gate: bool) -> Work:
-    """Count one down or two fused gate/up products, Q4_K blocks and half activations."""
+def expert(shape: dict, gate: bool, block_cost: int = 144) -> Work:
+    """Count down or fused gate/up products, block_cost bytes per 256 weights per expert and half activations."""
     m, n, k = shape["assignments"], shape["rows"], shape["k"]
     matrices = 2 if gate else 1
-    return Work("f16", 2 * matrices * m * n * k, matrices * n * (k // 256) * 144 + 2 * m * (k + n))
+    return Work(
+        "f16",
+        2 * matrices * m * n * k,
+        matrices * n * (k // 256) * block_cost * shape.get("experts", 1) + 2 * m * (k + n),
+    )
 
 
 def attention(shape: dict, flash: bool) -> Work:

@@ -14,12 +14,27 @@ class Native(unittest.TestCase):
             for layout in ("file", "runs"):
                 a = ADAPTERS[f"moe-{projection}-q4-k-{layout}"]
                 self.assertEqual(a.kernel.module.endswith("_file"), layout == "file")
-                self.assertEqual(a.kernel.axes["unroll"], (0, 1, 2, 4, 6, 8))
-                self.assertEqual(len(a.workloads), 3)
+                self.assertEqual(a.kernel.axes["unroll"], (0, 1, 2, 4, 6, 8, 10, 12, 16))
+                self.assertEqual(len(a.workloads), 4)
                 self.assertIn(a.kernel.entry, a.source(Path()))
                 ids.update(r["id"] for r in candidates(a.kernel))
                 self.assertIsNone(a.worker)
-        self.assertEqual(len(ids), 24)
+        self.assertEqual(len(ids), 36)
+
+    def test_expert_dispatch_matrix(self):
+        experts = [a for name, a in ADAPTERS.items() if name.startswith("moe-")]
+        self.assertEqual(len({(a.kernel.module, a.kernel.entry) for a in experts}), 80)
+        for a in experts:
+            wide = a.kernel.module.endswith("_wide")
+            if wide:
+                self.assertEqual(a.kernel.entry, "moe_gate_up_t")
+            width = 160 if wide else 64
+            self.assertIn(f"#define GROUP_WIDTH {width}u", a.source(Path()))
+            self.assertTrue(all(w["rows"] % width == 0 for w in a.workloads))
+            self.assertEqual({w["experts"] for w in a.workloads}, {1, 3})
+        a = ADAPTERS["moe-down-iq1-m-file"]
+        s = a.workloads[-1]
+        self.assertEqual(a.estimate(s).traffic, 3 * 2560 * 2 * 56 + 2 * 83 * (2560 + 512))
 
     def test_unroll_is_scoped_to_projection_and_layout(self):
         a = ADAPTERS["moe-gate-up-q4-k-runs"]
