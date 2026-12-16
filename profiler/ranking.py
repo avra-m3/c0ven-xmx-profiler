@@ -130,3 +130,26 @@ def by_shape(first: list[dict], repeat: list[dict], production: str, workloads: 
             }
         )
     return results
+
+
+def search_edges(rows: list[dict], winners: set[str]) -> dict[str, dict[str, str]]:
+    """Label winning IDs at the low or high end of each varied parameter in timed rows.
+
+    Rows must contain IDs and a common set of integer parameters. Ignore unknown IDs
+    and omit winners with no boundary values. Empty input returns an empty mapping.
+    """
+    if not rows:
+        return {}
+    bounds = {}
+    for name in rows[0]["parameters"]:
+        values = {row["parameters"][name] for row in rows}
+        if len(values) > 1:
+            bounds[name] = {min(values): "low", max(values): "high"}
+    result = {}
+    for row in rows:
+        if row["id"] not in winners:
+            continue
+        edges = {k: ends[v] for k, ends in bounds.items() if (v := row["parameters"][k]) in ends}
+        if edges:
+            result[row["id"]] = edges
+    return result

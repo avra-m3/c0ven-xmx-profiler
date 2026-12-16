@@ -201,7 +201,10 @@ Samples use nanoseconds. Arm 0 is production. Arm 1 is the candidate. The produc
 baseline with itself. Per-workload ranks use speedup against the paired baseline. Aggregate ranks and
 flags follow the [timing rules](docs/adr/0004-kernel-timing.md). The repeat trial has a `_repeat` suffix.
 A null nominee in `decision.json` means retain production across the workload mix. A shape can still
-have a winner. Nomination does not install a kernel.
+have a winner. A shape winner beat production in both trials. The trials do not compare every
+candidate directly with every other candidate. `search_edges` lists winning IDs at the low or high
+end of a parameter varied in the first timed trial. Check rejected schedules and their memory use
+before extending that range. Nomination does not install a kernel.
 
 After interruption, repeat the command with `--resume` in the same environment. The profiler repeats
 the production self-comparison and checks the device and driver before accepting saved pairs. A new

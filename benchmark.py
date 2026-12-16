@@ -61,12 +61,17 @@ def _main() -> int:
             )
             report.export(folder.with_name(args.trial + "_repeat"))
         winner = ranking.nominate(ranked, repeat)
+        shapes = ranking.by_shape(ranked, repeat, baseline["id"], workloads)
+        winners = {s["winner"] for s in shapes if s["winner"]}
+        if winner:
+            winners.add(winner)
         decision = {
             "scope": scope,
             "production": baseline["id"],
             "repeated": top,
             "nominee": winner,
-            "shapes": ranking.by_shape(ranked, repeat, baseline["id"], workloads),
+            "shapes": shapes,
+            "search_edges": ranking.search_edges(ranked, winners),
         }
         if top:
             params = {r["id"]: r["parameters"] for r in ranked}

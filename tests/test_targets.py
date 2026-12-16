@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import benchmark
+from profiler import ranking
 from profiler.kernels import attention_test, attention_timing
 from profiler.kernels.attention import FLASH, QWEN4
 from profiler.spec import candidates
@@ -65,6 +66,11 @@ class Targets(unittest.TestCase):
                 self.assertIn(f'"{spec.module}"', driver)
                 self.assertNotIn(other.module, driver)
 
+    def test_search_edges_only_count_varied_timed_parameters(self):
+        rows = [{"id": str(i), "parameters": {"sg": 4, "unroll": i}} for i in (0, 2, 6)]
+        self.assertEqual(ranking.search_edges(rows, {"2", "6"}), {"6": {"unroll": "high"}})
+        self.assertEqual(ranking.search_edges(rows[:1], {"0"}), {})
+
     def test_timing_exports_hints_without_model_evidence(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -106,5 +112,6 @@ class Targets(unittest.TestCase):
             self.assertEqual(result["scope"]["gpu"], self.gpu)
             self.assertEqual(result["nominee"], rows[1]["id"])
             self.assertEqual(result["shapes"][0]["parameters"], self.params)
+            self.assertEqual(result["search_edges"], {rows[1]["id"]: {"sg": "low", "k": "low", "v": "high"}})
             hints = json.loads((folder / "chip-hints.json").read_text())
             self.assertEqual(shortlist(QWEN4, self.chip, hints), [self.params])
