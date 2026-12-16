@@ -32,12 +32,14 @@ class RegimeAdapter:
     generate returns exploration and holdout rows plus coverage_gaps. source
     renders both sets in one driver that accepts the phase as its last argument.
     transfer_axes names continuous workload dimensions; other fields are categorical.
+    crossover_fields are additional fixed conditions for single-axis brackets.
     Invalid inputs raise ValueError.
     """
 
     generate: Callable[[HardwareEnvelope], dict]
     source: Callable[[dict], str]
     transfer_axes: tuple[str, ...] = ()
+    crossover_fields: tuple[str, ...] = ()
 
 
 def group(row: dict) -> tuple[str, str]:

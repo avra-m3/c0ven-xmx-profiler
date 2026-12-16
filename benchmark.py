@@ -5,9 +5,10 @@ import json
 from pathlib import Path
 from subprocess import CalledProcessError
 
-from profiler import ranking, regimes, report, timing
+from profiler import adaptive, calibration, ranking, regime_search, regimes, report, timing
+from profiler.correctness import verified
 from profiler.offline import _write
-from profiler.registry import KERNELS
+from profiler.registry import ADAPTERS, KERNELS
 from profiler.spec import candidates
 from profiler.targets import measured_scope, target
 
@@ -27,7 +28,14 @@ def _coverage(manifest: dict, first: list[dict]) -> dict:
 
 
 def _regime_trial(args: argparse.Namespace, run: Path, manifest: dict, baseline: dict, spec: dict) -> None:
+    if not args.trial.isidentifier():
+        raise ValueError("use an identifier for the trial")
     completed = {}
+    reference = None
+    calibration_hash = None
+    if args.calibrated_diagnostics:
+        _, proof = verified(run, manifest, baseline)
+        reference, calibration_hash = calibration.verified_rates(run, manifest, proof)
 
     def measure(phase: str, trial: str, selected: set[str] | None = None) -> tuple[list[dict], list[dict]]:
         workloads = spec["suites"][phase]
@@ -36,7 +44,9 @@ def _regime_trial(args: argparse.Namespace, run: Path, manifest: dict, baseline:
         )
         scope = measured_scope(KERNELS[manifest["kernel"]], manifest, raw[0]["device"])
         if completed and completed["scope"] != scope:
-            raise ValueError("holdout environment changed")
+            raise ValueError("timing environment changed between batches or phases")
+        if reference is not None and reference["gpu"] != scope["gpu"]:
+            raise ValueError("diagnostic calibration environment differs from timing")
         completed["scope"] = scope
         ranked = ranking.rank(raw, workloads)
         regimes.paired_evidence(ranked, raw, baseline["id"])
@@ -49,8 +59,27 @@ def _regime_trial(args: argparse.Namespace, run: Path, manifest: dict, baseline:
         report.export(folder)
         return raw, ranked
 
-    raw, first = measure("exploration", args.trial)
     explore, unseen = (spec["suites"][phase] for phase in ("exploration", "holdout"))
+    folder = run / "trials" / args.trial
+    if args.budget is None:
+        raw, first = measure("exploration", args.trial)
+    else:
+        folder.mkdir(parents=True)
+        raw, first, selection = adaptive.measure(
+            run,
+            args.trial,
+            explore,
+            baseline["id"],
+            args.budget,
+            lambda name, selected: measure("exploration", name, selected),
+        )
+        first.sort(key=lambda r: r["id"])
+        _write(folder / "adaptive.json", {"scope": completed["scope"], **selection})
+        _write(
+            folder / "ranking.json",
+            {"phase": "exploration", "scope": completed["scope"], "rows": first, "workloads": explore},
+        )
+        report.export(folder)
     shortlisted = regimes.shortlists(first, baseline["id"], explore, args.confirm)
     repeated = list(dict.fromkeys(i for ids in shortlisted.values() for i in ids))
     holdout = []
@@ -70,7 +99,38 @@ def _regime_trial(args: argparse.Namespace, run: Path, manifest: dict, baseline:
         "regimes": decisions,
         "search_edges": ranking.search_edges(first, winners),
     }
-    _write(run / "trials" / args.trial / "decision.json", decision)
+    adapter = ADAPTERS[manifest["kernel"]]
+    rates = reference["rates"] if reference is not None else None
+    phases = [("exploration", first, explore), ("holdout", holdout, unseen)]
+    axes = adapter.regimes.transfer_axes
+    _write(
+        folder / "crossovers.json",
+        {
+            "scope": completed["scope"],
+            "interpretation": "within-phase measured brackets, not dispatch thresholds",
+            "phases": {
+                phase: regime_search.crossovers(rows, workloads, baseline["id"], axes, adapter.regimes.crossover_fields)
+                for phase, rows, workloads in phases
+                if rows
+            },
+        },
+    )
+    _write(
+        folder / "diagnostics.json",
+        {
+            "scope": completed["scope"],
+            "calibration": calibration_hash,
+            "phases": {
+                phase: regime_search.diagnostics(rows, workloads, adapter.estimate, rates)
+                for phase, rows, workloads in phases
+                if rows
+            }
+            if adapter.estimate
+            else {},
+            "unsupported": None if adapter.estimate else "adapter has no work model",
+        },
+    )
+    _write(folder / "decision.json", decision)
     print(f"{len(winners)} candidate schedules confirmed locally; no cross-regime nominee")
 
 
@@ -90,6 +150,10 @@ def _main() -> int:
     parser.add_argument("--regimes", action="store_true", help="build with disjoint hardware-relative timing suites")
     parser.add_argument("--l2-bytes", type=int, help="target L2 capacity in bytes for a regime build")
     parser.add_argument("--parallel-groups", type=int, help="estimated independent work-groups for a regime build")
+    parser.add_argument("--budget", type=int, help="maximum distinct alternatives to time in regime exploration")
+    parser.add_argument(
+        "--calibrated-diagnostics", action="store_true", help="use matched calibration for optional regime diagnostics"
+    )
     args = parser.parse_args()
     run = args.run.resolve()
     try:
@@ -98,7 +162,11 @@ def _main() -> int:
             if args.action != "build" or not args.regimes or args.l2_bytes is None or args.parallel_groups is None:
                 parser.error("use --regimes --l2-bytes and --parallel-groups together with build")
             hardware = regimes.HardwareEnvelope(args.l2_bytes, args.parallel_groups)
+        if args.budget is not None and (args.budget < 1 or args.resume):
+            parser.error("--budget must be positive and does not support --resume")
         if args.action == "build":
+            if args.budget is not None or args.calibrated_diagnostics:
+                parser.error("--budget and --calibrated-diagnostics require regime timing")
             timing.build(run, hardware)
             return 0
         if not args.launcher or args.confirm < 1 or args.timeout < 1:
@@ -114,6 +182,8 @@ def _main() -> int:
                 parser.error("regime timing does not accept --weights")
             _regime_trial(args, run, manifest, baseline, spec)
             return 0
+        if args.budget is not None or args.calibrated_diagnostics:
+            parser.error("--budget and --calibrated-diagnostics require regime timing")
         first = timing.measure(
             run, launcher, args.timeout, args.rounds, args.trial, resume=args.resume, weights=args.weights
         )

@@ -297,6 +297,40 @@ tested cases, device and build. They are not evidence of a served speedup.
 
 See [ADR-0010](docs/adr/0010-regime-timing.md) for the distinction from fixed-shape timing.
 
+### Limit exploration to a timing budget
+
+`benchmark.py measure --budget N` takes a regime build and times at most N distinct alternatives.
+Compile, screen and check the candidate pool before measuring. This option does not limit those steps or
+the separate disjoint holdout. Production runs against itself in every batch. Start a fresh trial; budgeted
+search does not resume.
+
+The search first spreads candidates across the ordered schedule axes. Later batches alternate wider
+coverage with neighbours of leaders from different regime and residency groups. A neighbour changes
+one or more legal axis values. Both selection and the final shortlist can retain a schedule that wins
+locally and loses elsewhere. The budget describes measured coverage, not optimality.
+
+`adaptive.json` lists the measured batches, why each candidate entered, and which eligible candidates
+remain untimed. Each batch has its own paired timing logs. The exploration ranking pools speedups
+relative to each candidate's own paired production runs. Holdout remains independent of the search.
+
+### Read performance diagnostics
+
+`crossovers.json` brackets a switch between production and a candidate at adjacent sampled sizes on
+one axis with the other conditions fixed. It requires an empirical win at one endpoint and a regression
+at the other. It neither interpolates a dispatch threshold nor identifies a global optimum. Empty brackets
+mean no such switch was observed. Exploration and holdout brackets are reported separately. In the dense token sweep, each sampled
+scale has its own local shortlist. The crossover uses the series to compare neighbouring scales
+without requiring the same candidate to win at every scale.
+
+`diagnostics.json` separates timestamp measurements, static binary metadata and logical work estimates.
+Bytes per second uses logical tensor bytes, not measured DRAM traffic. Cache hits, active work-groups
+and stall reasons are unavailable. `--calibrated-diagnostics` requires matching recorded reference
+rates and reports a compute or memory limit from the roofline model. The model is an estimate.
+
+The dense producer-consumer context uses a device copy to write the weight operand before each
+consumer launch. Both arms get the same data dependency. Consumer times exclude the producer.
+The context probes recently written data; it does not measure a real application's full pipeline.
+
 ## Measure performance limits
 
 Build from a screened run in the engine image. After the numerical checks, measure under the same
@@ -422,3 +456,6 @@ that need a host launch change the adapter does not apply. Only trusted in-tree 
 See [ADR-0008](docs/adr/0008-kernel-families.md). For regime timing, provide an optional
 `RegimeAdapter` with shape axes, a generator, and a driver that handles the two timing phases.
 Each phase uses its own shape coordinates, disjoint from the other phase and the numerical fixtures.
+
+Declare the fields that must stay fixed for crossover brackets if the shape axes and residency
+do not describe the whole case. Keep synthetic producer work outside consumer timestamps.

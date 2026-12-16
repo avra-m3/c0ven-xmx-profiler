@@ -23,6 +23,15 @@ class Suites(unittest.TestCase):
                 for phase in ("exploration", "holdout"):
                     hot = {r["regime"] for r in suites[phase] if r["residency"] == "hot"}
                     self.assertTrue({"small-grid", "many-tiles", "partial-tiles"} <= hot)
+                    self.assertTrue({"token-sweep-small", "token-sweep-medium", "token-sweep-large"} <= hot)
+                    contexts = [r for r in suites[phase] if r["residency"] == "producer-consumer"]
+                    omitted = [
+                        r
+                        for r in suites["coverage_gaps"]
+                        if r["residency"] == "producer-consumer" and r["phase"] == phase
+                    ]
+                    self.assertEqual(len(contexts) + len(omitted), len(hot) - 3)
+                    self.assertGreater(len(contexts), 0)
                     for row in suites[phase]:
                         self.assertGreater(row["reference_groups"], 0)
                         self.assertEqual(row["k"] % 32, 0)
@@ -30,6 +39,9 @@ class Suites(unittest.TestCase):
                         slots = row["ring_slots"]
                         if row["residency"] == "hot":
                             self.assertEqual(slots, 1)
+                        elif row["residency"] == "producer-consumer":
+                            self.assertEqual(slots, 1)
+                            self.assertGreater(row["working_set_bytes"], 2 * row["weight_bytes"])
                         else:
                             self.assert_odd(slots)
                             rotating = row["working_set_bytes"]
@@ -158,7 +170,18 @@ class Decisions(unittest.TestCase):
     def test_regime_cli_keeps_phase_and_artifact_boundaries(self):
         kernel = "gemm-f16-tiles"
         gpu = {"ip": "20.1.0", "device_id": 1, "driver": 1}
-        workload = {"weight": 1, "residency": "hot", "regime": "small"}
+        workload = {
+            "weight": 1,
+            "residency": "hot",
+            "regime": "small",
+            "series": "small",
+            "rows": 32,
+            "k": 32,
+            "band": 0,
+            "mode": 0,
+            "half": 0,
+            "ring_slots": 1,
+        }
         suites = {
             "exploration": [{**workload, "tokens": 8}],
             "holdout": [{**workload, "tokens": 16}],

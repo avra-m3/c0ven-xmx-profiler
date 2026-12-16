@@ -39,6 +39,7 @@ def _dense(bf: bool, tm: int = 8, tn: int = 2, sg: int = 4) -> Native:
         regimes=partial(dense_suites, mstep=tm * 8, nstep=tn * 16 * sg),
         regime_sources=(Path(__file__).with_name("dense_regimes.py"),),
         transfer_axes=("tokens", "rows", "k"),
+        crossover_fields=("series", "band", "mode", "half", "ring_slots"),
         estimate=lambda shape: work.dense(shape, kind),
         defines=(
             f"#define USE_BF16 {int(bf)}\n"

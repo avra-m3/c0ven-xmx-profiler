@@ -6,7 +6,7 @@ from profiler.regimes import HardwareEnvelope
 
 _CAP = 256 << 20
 _RING_LIMIT = 63
-_POLICIES = ("hot", "streaming", "shared-operand")
+_POLICIES = ("hot", "streaming", "shared-operand", "producer-consumer")
 
 
 def _align(n: int, step: int, ceiling: int) -> int:
@@ -56,7 +56,16 @@ def dense_suites(hw: HardwareEnvelope, mstep: int, nstep: int) -> dict:
     for phase in ("exploration", "holdout"):
         cases = _geometries(hw, mstep, nstep, phase == "holdout")
         rows = []
-        for regime, requested in cases.items():
+        geometries = [(regime, regime, shape, _POLICIES) for regime, shape in cases.items()]
+        # Change only M within the series, but shortlist each scale independently.
+        sweep = {**cases["many-tiles"], "rows": cases["many-tiles"]["rows"] + 16}
+        sweep["target_weight_bytes"] = 2 * sweep["rows"] * sweep["k"]
+        scale = isqrt(hw.parallel_groups)
+        shift = mstep // 4 if phase == "holdout" else 0
+        for name, level in zip(("small", "medium", "large"), (1, scale, 2 * scale), strict=True):
+            m = min(8192, mstep * level + shift)
+            geometries.append((f"token-sweep-{name}", "token-sweep", {**sweep, "tokens": m}, ("hot",)))
+        for regime, series, requested, policies in geometries:
             shape = {k: v for k, v in requested.items() if k != "target_weight_bytes"}
             target = requested["target_weight_bytes"]
             m, n, k = (shape[x] for x in ("tokens", "rows", "k"))
@@ -74,27 +83,35 @@ def dense_suites(hw: HardwareEnvelope, mstep: int, nstep: int) -> dict:
                 )
                 if regime == "wide-weights" and w <= hw.l2_bytes:
                     continue
-            for policy in _POLICIES:
+            for policy in policies:
                 rotate = (w + x + y) if policy == "streaming" else (x + y)
                 # Keep the per-arm traversal independent of the repeating ABBA order.
                 crossing = 2 * hw.l2_bytes // rotate + 1
-                slots = 1 if policy == "hot" else max(3, crossing | 1)
-                size = w + x + y if policy == "hot" else (w if policy == "shared-operand" else 0) + slots * rotate
-                if slots > _RING_LIMIT or size > _CAP:
+                slots = 1 if policy in ("hot", "producer-consumer") else max(3, crossing | 1)
+                size = (
+                    w + x + y
+                    if policy == "hot"
+                    else 2 * w + x + y
+                    if policy == "producer-consumer"
+                    else (w if policy == "shared-operand" else 0) + slots * rotate
+                )
+                allocated = size + 128 * slots + 4
+                if slots > _RING_LIMIT or allocated > _CAP:
                     gaps.append(
                         {
                             "phase": phase,
                             "regime": regime,
                             "residency": policy,
-                            "reason": "ring exceeds fixture budget",
+                            "reason": "buffers exceed fixture budget",
                             "minimum_slots": slots,
-                            "bytes": size,
+                            "bytes": allocated,
                         }
                     )
                     continue
                 rows.append(
                     {
                         **shape,
+                        "series": series,
                         "weight": 1,
                         "regime": regime,
                         "residency": policy,

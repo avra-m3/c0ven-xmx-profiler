@@ -170,6 +170,25 @@ def roofline(work: Work, ns: float, rates: dict) -> dict:
     }
 
 
+def verified_rates(run: Path, manifest: dict, proof: dict) -> tuple[dict, str]:
+    """Return measured rates and log hash after verifying calibration provenance.
+
+    manifest and proof describe the production timing run. Reject stale or
+    incompatible references. Raise ValueError, KeyError or file errors.
+    """
+    data = json.loads((run / "calibration.json").read_text())
+    build_record = json.loads((run / "rates-build.json").read_text())
+    if (
+        data.get("status") != "PASS"
+        or data["manifest"] != _identity(manifest)
+        or data["proof"] != proof
+        or data["build"] != _identity(build_record)
+        or _hash(Path(data["log"])) != data["hash"]
+    ):
+        raise ValueError("missing or stale calibration")
+    return _rates(Path(data["log"]).read_text(), proof, data["rounds"]), data["hash"]
+
+
 def analyze(run: Path, trial: str) -> None:
     """Recheck the trial and calibration, then write roofline.json for every ranked pair.
 
@@ -181,17 +200,7 @@ def analyze(run: Path, trial: str) -> None:
     folder = run / "trials" / trial
     manifest, base, _ = timing._baseline(run)
     _, proof = verified(run, manifest, base)
-    data = json.loads((run / "calibration.json").read_text())
-    build_record = json.loads((run / "rates-build.json").read_text())
-    if (
-        data.get("status") != "PASS"
-        or data["manifest"] != _identity(manifest)
-        or data["proof"] != proof
-        or data["build"] != _identity(build_record)
-        or _hash(Path(data["log"])) != data["hash"]
-    ):
-        raise ValueError("missing or stale calibration")
-    measured = _rates(Path(data["log"]).read_text(), proof, data["rounds"])
+    measured, calibration_hash = verified_rates(run, manifest, proof)
     rows, context = _trial(run, folder, manifest, [r for _, r in screened(run)])
     estimate = ADAPTERS[manifest["kernel"]].estimate
     if estimate is None or context["scope"]["gpu"] != measured["gpu"]:
@@ -205,5 +214,5 @@ def analyze(run: Path, trial: str) -> None:
             )
     _write(
         folder / "roofline.json",
-        {"scope": context["scope"], "calibration": data["hash"], "rates": measured["rates"], "rows": results},
+        {"scope": context["scope"], "calibration": calibration_hash, "rates": measured["rates"], "rows": results},
     )

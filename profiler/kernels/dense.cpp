@@ -35,10 +35,17 @@ bool run_case(Fixture &f, Shape s) {
     xring.push_back(f.upload(x));
     yring.push_back(half ? reinterpret_cast<float *>(f.upload(h)) : f.upload(y));
   }
+  const auto *producer_input = s.residency == 3 ? f.upload(w) : nullptr;
   f.tiled_ring(n, m, {TILE_N, TILE_M, LOCAL_SIZE}, s.ring_slots,
       [&](ze::List &list, ze_kernel_handle_t kernel, Tile grid, ze_event_handle_t event, unsigned i) {
         list.launch(kernel, {wring[i], n, k, k, xring[i], k, tokens, yring[i], n, half, mode, 1.0f, peer, band, 0u, 0u},
                     grid.columns, grid.rows, 1, grid.local, 1, 1, event);
+      },
+      [&](unsigned i) {
+        if (!producer_input) return;
+        // Keep producer scheduling and bytes outside the GEMM samples.
+        f.copy.copy(wring[i], producer_input, w.size() * sizeof(uint16_t));
+        f.copy.synchronize();
       });
   return true;
 #else

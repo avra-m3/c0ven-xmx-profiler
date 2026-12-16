@@ -27,6 +27,7 @@ class Native:
     factors lists permitted loop policies and expansions.
     estimate supplies logical work per shape. regimes generates optional timing suites.
     regime_sources invalidate saved proofs when changed; transfer_axes names continuous dimensions.
+    crossover_fields identifies additional conditions held fixed for brackets.
     prefix and suffix guard the change in shared device source. defines supplies fixture-only macros.
     """
 
@@ -48,6 +49,7 @@ class Native:
     regimes: Callable[[HardwareEnvelope], dict] | None = None
     regime_sources: tuple[Path, ...] = ()
     transfer_axes: tuple[str, ...] = ()
+    crossover_fields: tuple[str, ...] = ()
     factors: tuple[int, ...] = (0, 1, 2, 4, 6, 8)
 
 
@@ -116,7 +118,7 @@ def _render(spec: Native, ip: str = "") -> str:
 def _render_regimes(spec: Native, suites: dict) -> str:
     def cases(phase: str) -> str:
         fields = (*spec.shapes[0], "ring_slots", "residency")
-        policy = {"hot": 0, "streaming": 1, "shared-operand": 2}
+        policy = {"hot": 0, "streaming": 1, "shared-operand": 2, "producer-consumer": 3}
         return ", ".join(
             "{" + ",".join(str(policy[case[k]] if k == "residency" else case[k]) for k in fields) + "}"
             for case in suites[phase]
@@ -188,7 +190,7 @@ def native(spec: Native) -> Adapter:
         source=lambda _: _render(spec),
         arguments=lambda _, rounds: [str(rounds)],
         sources=(Path(__file__), spec.family, _DRIVER, _DISPATCH, spec.fixture, *spec.regime_sources),
-        regimes=RegimeAdapter(spec.regimes, partial(_render_regimes, spec), spec.transfer_axes)
+        regimes=RegimeAdapter(spec.regimes, partial(_render_regimes, spec), spec.transfer_axes, spec.crossover_fields)
         if spec.regimes
         else None,
         extra_sources=spec.extra_sources,

@@ -23,6 +23,9 @@ For people and agents alike.
 - **Checks:** run the host tests and lint in the [README](README.md#documentation). For a change to compilation
   or a kernel description, also compare against an independent production build.
 
+- **Adaptive search:** keep timing budget, confidence and coverage in the result. Do not promote a
+  bracket to a dispatch threshold or treat logical traffic as a device counter.
+
 ## Writing docs
 
 - A page in `docs/` is a reference for users or developers, and the one source of truth for its subject. The

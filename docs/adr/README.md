@@ -12,3 +12,4 @@ Each record covers one decision. To change one, add a record and link the two.
 - [0008: register trusted kernel families](0008-kernel-families.md)
 - [0009: measure reference rates on the timing device](0009-reference-rates.md)
 - [0010: rank schedules within execution regimes](0010-regime-timing.md)
+- [0011: adapt the timing budget across regimes](0011-adaptive-timing.md)
