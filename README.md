@@ -276,6 +276,18 @@ IDs to `aliases.json` and the screen rejections. Zero `independent_alternatives`
 inconclusive. Compare the `instructions` hashes across trials to find shared instruction streams.
 Identical code can have different launches or workloads. A full grid is not proof of optimality.
 
+### Diagnose an interrupted trial
+
+Each schedule log contains flushed `JOURNAL` lines. `us` is Unix time in microseconds and `case` is the
+zero-based workload index in `inputs.json`. An `upload` without `uploaded` points to input transfer.
+Dispatch lines give the phase (warmup or sample), zero-based round, ABBA step (0–3), arm (0 production,
+1 candidate) and buffer slot. `reset` means a timestamp event reset, not a device reset.
+
+`submit` precedes list execution. `wait` means submission returned. `timestamp` means the list finished.
+`done` follows the timestamp check and any sample. The last line identifies the last host stage reached,
+not the cause of a device failure. Journal writes sit outside the host submission timer and can change
+the spacing between dispatches. Keep the original log before resuming: a retry replaces it.
+
 After interruption, repeat the command with `--resume` in the same environment. The profiler repeats
 the production self-comparison and checks the device and driver before accepting saved pairs. A new
 experiment needs a new trial name. Keep timing logs private.
@@ -470,8 +482,8 @@ does not replace the engine's release checks.
 - [Working rules](AGENTS.md): changes, publication and writing.
 - [Independent trace validation](docs/transfer.md): scoped advisory models, trace format and validation metrics.
 
-Run the host tests with `python3 -m unittest discover -s tests -v`. CI also checks formatting and lint
-with Ruff 0.17.0.
+Host tests need a C++20 compiler (`c++`) for the simulated dispatch loop. Run them with
+`python3 -m unittest discover -s tests -v`. CI also checks formatting and lint with Ruff 0.17.0.
 
 ## Add a kernel family
 

@@ -32,13 +32,17 @@ struct Fixture {
     const size_t bytes = v.size() * sizeof(T);
     auto *p = static_cast<T *>(rt.alloc_device(0, bytes));
     allocated.push_back(p);
+    profile::journal(index, "upload");
     copy.copy(p, v.data(), bytes);
     copy.synchronize();
+    profile::journal(index, "uploaded");
     return p;
   }
   template<class T> void read(std::vector<T> &v, const T *p) {
+    profile::journal(index, "readback");
     copy.copy(v.data(), p, v.size() * sizeof(T));
     copy.synchronize();
+    profile::journal(index, "readback-done");
   }
   void tiled(std::initializer_list<ze::Arg> args, unsigned n, unsigned m, Tile production) {
     auto groups = [](unsigned count, unsigned width) { return (count+width-1)/width; };
@@ -76,8 +80,10 @@ struct Fixture {
            const std::function<void()> &restore = {}, Tile alternate = {}) {
     auto kernel = [](ze::Library &lib) { return lib.get(0, "@MODULE@", "@ENTRY@"); };
     if (!rounds) {
+      profile::journal(index, "check");
       copy.launch(kernel(baseline), args, x, y, z, local);
       copy.synchronize();
+      profile::journal(index, "checked");
       return;
     }
     ze::Queue queue(rt, 0);

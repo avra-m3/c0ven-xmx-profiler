@@ -29,8 +29,10 @@ int main(int argc, char **argv) {
   for (unsigned i = 0; i < 4; ++i) {
     if (i == 3) std::iota(input.begin(), input.end(), 1u);
     else std::fill_n(input.begin(), lanes, ones[i]);
+    profile::journal(i, "upload");
     copy.copy(src, input.data(), (i == 3 ? words : lanes)*4);
     copy.synchronize();
+    profile::journal(i, "uploaded");
     auto k = lib.get(0, "profile_rates", names[i]);
     ze::EventPool events(rt, 2, true);
     ze::List a(rt, queue), b(rt, queue);
@@ -42,10 +44,12 @@ int main(int argc, char **argv) {
     record(a, 0);
     record(b, 1);
     profile::measure(rt, a, b, events, i, rounds);
+    profile::journal(i, "readback");
     if (i == 3) {
       std::vector<uint32_t> back(words);
       copy.copy(back.data(), dst, words*4);
       copy.synchronize();
+      profile::journal(i, "readback-done");
       if (input != back) return 1;
       std::printf("WORK %u %u\n", i, 2*words*4);
     } else {
@@ -53,6 +57,7 @@ int main(int argc, char **argv) {
       std::vector<float> out(lanes*8*8);
       copy.copy(out.data(), dst, out.size()*4);
       copy.synchronize();
+      profile::journal(i, "readback-done");
       for (size_t j = 0; j < out.size(); ++j)
         if (out[j] != float(steps*depth + (j/8)%8)) return 1;
       std::printf("WORK %u %llu\n", i, 2ull*lanes*8*8*steps*depth);
