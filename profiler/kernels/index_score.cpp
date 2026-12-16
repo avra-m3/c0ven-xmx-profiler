@@ -1,5 +1,10 @@
+#ifdef FLASH_NEXT
+#include "models/qwen4exp/kernel_sizes.h"
+#include "models/qwen4exp/layout.h"
+#else
 #include "models/qwen4/kernel_sizes.h"
 #include "models/qwen4/layout.h"
+#endif
 
 struct Shape { unsigned rows, position, cards; };
 

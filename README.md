@@ -42,11 +42,13 @@ served worker.
 | `moe-gate-up-q4-k-file`, `moe-down-q4-k-file` | `qgemm_q4_k_file` | File-layout fused gate/up or down |
 | `gemm-f16`, `gemm-bf16` | `gemm_f16`, `gemm_bf16` | Dense products |
 | `gemm-bf16-t4n1`, `gemm-bf16-t4n2`, `gemm-bf16-t4n2s9`, `gemm-bf16-t4n2s11` | `gemm_bf16_t4n1`, `gemm_bf16_t4n2`, `gemm_bf16_t4n2s9`, `gemm_bf16_t4n2s11` | Short BF16 tiles |
+| `flash-next-index-score` | `qwen4exp_attn` | Prompt block scores, `p_idx_score_xmx` |
+| `flash-next-vision-attention` | `qwen4exp_vision_attn` | Image attention, `v_attn` |
 | `qwen4-index-score` | `qwen4_35b_attn` | Prompt block scores, `p_idx_score_xmx` |
 | `qwen4-gdn-wy` | `qwen4_35b_gdn_chunk` | TF32 Gated DeltaNet preparation, `p_gdn_wy_prep` |
 | `qwen4-vision-attention` | `qwen4_35b_vision_attn` | Image attention, `v_attn` |
 
-[Qwen4 fixtures](profiler/kernels/qwen4_family.py) check scores against split high/low products,
+[Qwen4 and Flash-Next fixtures](profiler/kernels/qwen4_family.py) check scores against split high/low products,
 including the causal boundary. The Gated DeltaNet reference solves each triangular system in double
 precision and checks transposed keys and decay factors. Timing covers preparation only. The vision
 reference uses unpadded dimensions for softmax and the value product. The controls negate the score,

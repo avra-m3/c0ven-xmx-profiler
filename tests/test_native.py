@@ -94,6 +94,23 @@ class Native(unittest.TestCase):
             self.assertTrue(all(w["weight"] == 1 for w in a.workloads))
             self.assertTrue(a.fingerprint())
 
+    def test_flash_next_modules_and_unsigned_step(self):
+        for name, module in (("index-score", "qwen4exp_attn"), ("vision-attention", "qwen4exp_vision_attn")):
+            a = ADAPTERS["flash-next-" + name]
+            self.assertEqual(a.modules, (module,))
+            driver = a.source(Path())
+            self.assertIn("#define FLASH_NEXT 1", driver)
+            self.assertIn("models/qwen4exp/", driver)
+            self.assertIn(f'"{module}"', driver)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            file = root / "kernels/shared/vit.h"
+            file.parent.mkdir(parents=True)
+            file.write_text("  for (uint key0 = 0; key0 < npos; key0 += 16u) { update(); }")
+            ADAPTERS["flash-next-vision-attention"].kernel.apply(root, {"unroll": 2})
+            self.assertEqual(file.read_text().count("key0 += 16u"), 2)
+            self.assertEqual(file.read_text().count("update();"), 2)
+
     def test_expansion_keeps_tail_and_rejects_early_exit(self):
         a = ADAPTERS["qwen4-vision-attention"]
         with TemporaryDirectory() as tmp:

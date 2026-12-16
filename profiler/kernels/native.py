@@ -61,7 +61,7 @@ def _apply(spec: Native, root: Path, params: Schedule) -> None:
         return
     start = text.index(spec.loop)
     header = text[start : text.index("{", start)]
-    match = re.fullmatch(r"\s*for \(uint (\w+) = 0; (\w+ <=? [\w /]+); (\w+(?:\+\+| \+= \d+))\) ", header)
+    match = re.fullmatch(r"\s*for \(uint (\w+) = 0; (\w+ <=? [\w /]+); (\w+(?:\+\+| \+= \d+u?))\) ", header)
     if not match:
         raise ValueError("unsupported loop header")
     _, condition, step = match.groups()

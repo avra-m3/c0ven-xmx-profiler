@@ -1,4 +1,8 @@
+#ifdef FLASH_NEXT
+#include "models/qwen4exp/vision_sizes.h"
+#else
 #include "models/qwen4/vision_sizes.h"
+#endif
 
 struct Shape { unsigned queries, positions; };
 
