@@ -4,9 +4,9 @@ from profiler.adapter import Work
 
 
 def dense(shape: dict, precision: str) -> Work:
-    """Count one M by K times K by N product; half-width inputs and float output."""
+    """Count one M by K times K by N product; half-width inputs and float or half output."""
     m, n, k = shape["tokens"], shape["rows"], shape["k"]
-    return Work(precision, 2 * m * n * k, 2 * (m + n) * k + 4 * m * n)
+    return Work(precision, 2 * m * n * k, 2 * (m + n) * k + (2 if shape.get("half") else 4) * m * n)
 
 
 def expert(shape: dict, gate: bool) -> Work:

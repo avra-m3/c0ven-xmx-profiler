@@ -40,7 +40,8 @@ served worker.
 | --- | --- | --- |
 | `moe-gate-up-q4-k-runs`, `moe-down-q4-k-runs` | `qgemm_q4_k` | Cached fused gate/up or down |
 | `moe-gate-up-q4-k-file`, `moe-down-q4-k-file` | `qgemm_q4_k_file` | File-layout fused gate/up or down |
-| `gemm-f16`, `gemm-bf16` | `gemm_f16`, `gemm_bf16` | Dense products with float output |
+| `gemm-f16`, `gemm-bf16` | `gemm_f16`, `gemm_bf16` | Dense products |
+| `gemm-bf16-t4n1`, `gemm-bf16-t4n2`, `gemm-bf16-t4n2s9`, `gemm-bf16-t4n2s11` | `gemm_bf16_t4n1`, `gemm_bf16_t4n2`, `gemm_bf16_t4n2s9`, `gemm_bf16_t4n2s11` | Short BF16 tiles |
 | `qwen4-index-score` | `qwen4_35b_attn` | Prompt block scores, `p_idx_score_xmx` |
 | `qwen4-gdn-wy` | `qwen4_35b_gdn_chunk` | TF32 Gated DeltaNet preparation, `p_gdn_wy_prep` |
 | `qwen4-vision-attention` | `qwen4_35b_vision_attn` | Image attention, `v_attn` |
@@ -51,9 +52,10 @@ precision and checks transposed keys and decay factors. Timing covers preparatio
 reference uses unpadded dimensions for softmax and the value product. The controls negate the score,
 beta or output respectively.
 
-[Dense shapes](profiler/kernels/dense_family.py) include partial tiles and banded traversal.
+[Dense shapes](profiler/kernels/dense_family.py) cover partial tiles, banded traversal,
+float and half outputs, SiLU and sigmoid.
 The reference takes a double-precision dot product of the rounded inputs. The change applies to the
-K loop of the default tile for the selected precision. The control negates the result.
+K loop of the selected module. Each tile uses its own production launch and baseline. The control negates the result.
 
 [Expert shapes](profiler/kernels/expert_family.py) cover partial, full and mixed assignment tiles for
 a single expert. The reference multiplies ggml-dequantised Q4_K weights in double precision and

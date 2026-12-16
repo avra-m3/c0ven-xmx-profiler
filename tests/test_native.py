@@ -66,6 +66,19 @@ class Native(unittest.TestCase):
                 self.assertIn('"gemm_' + kind + '"', a.source(root))
                 self.assertEqual(a.arguments({"unroll": 4}, 7), ["7"])
 
+    def test_short_dense_launch_and_output_modes(self):
+        for suffix, width, local in (("n1", 64, 64), ("n2", 128, 64), ("n2s9", 288, 144), ("n2s11", 352, 176)):
+            a = ADAPTERS["gemm-bf16-t4" + suffix]
+            driver = a.source(Path())
+            self.assertIn('"gemm_bf16_t4' + suffix + '"', driver)
+            self.assertIn("#define TILE_M 32u", driver)
+            self.assertIn(f"#define TILE_N {width}u", driver)
+            self.assertIn(f"#define LOCAL_SIZE {local}u", driver)
+            self.assertEqual({w["mode"] for w in a.workloads}, {0, 1, 2})
+            shape = next(w for w in a.workloads if w["half"])
+            diff = a.estimate({**shape, "half": 0}).traffic - a.estimate(shape).traffic
+            self.assertEqual(diff, 2 * shape["tokens"] * shape["rows"])
+
     def test_qwen_entries_bind_their_own_shapes(self):
         for name, entry, field in (
             ("qwen4-index-score", "p_idx_score_xmx", "position"),
