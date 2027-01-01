@@ -37,8 +37,35 @@ bool run_case(Fixture &f, Shape s) {
   f.run({f.upload(w), f.upload(x), f.upload(streams), f.upload(std::vector<StepPlan>{plan}), out, qa, yb},
         n/128, 1, 1, 128);
 #else
+#ifdef PROFILE_VERIFY
+  const unsigned split = f.tile.rows ? f.tile.rows : s.split;
+  const float scale = post ? 0.25f : 1.0f;
+  auto *weights = f.upload(w);
+  auto *input = f.upload(x);
+  auto *count = f.upload(std::vector<unsigned>{m});
+  auto launch = [&](ze::List &list, Modules &lib, unsigned parts, ze_event_handle_t event) {
+    list.launch(lib.module.kernel("mv_xmx_bf16"),
+                {weights, n, k, k, input, count, out, n, s.mode, scale, post ? post : n, parts, post ? yb : nullptr},
+                (n+15)/16, 1, 1, 16*parts, 1, 1, event);
+  };
+  if (f.rounds) {
+    ze::Queue queue(f.rt, 0);
+    ze::EventPool events(f.rt, 2, true);
+    ze::List a(f.rt, queue), b(f.rt, queue);
+    launch(a, f.baseline, s.split, events[0]);
+    launch(b, f.candidate, split, events[1]);
+    a.close();
+    b.close();
+    profile::measure(f.rt, a, b, events, f.index, f.rounds);
+  } else {
+    launch(f.copy, f.baseline, split, nullptr);
+    f.copy.synchronize();
+  }
+#else
+  const float scale = 0.5f;
   f.run({f.upload(w), n, k, k, f.upload(x), f.upload(std::vector<unsigned>{m}), out, n, s.mode,
          0.5f, post, s.split, yb}, (n+15)/16, 1, 1, 16*s.split);
+#endif
 #endif
   if (f.rounds) return true;
   f.read(y,out);
@@ -58,7 +85,7 @@ bool run_case(Fixture &f, Shape s) {
 #else
       double ref = dot(c);
       if (c < post) {
-        ref *= 0.5;
+        ref *= scale;
         if (s.mode) ref = (s.mode == 1 ? ref : 1.0) / (1+std::exp(-ref));
       }
 #endif

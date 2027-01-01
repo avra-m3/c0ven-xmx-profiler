@@ -66,6 +66,26 @@ outputs. For fused stream mixing append `-hc-up-mix-xmx` to `qwen4-35b`, `qwen4e
 underscores for the native module. The check compares float outputs to double-precision products,
 then checks BF16 rounding and the fused output's quantised values and scales.
 
+### Verification windows
+
+For engine trees with the shared `qwen-family/hc_decode.h` and the 64-element narrow BF16 loop,
+append `-verify` to a narrow decode name. The [verification adapters](profiler/kernels/verification_family.py)
+run each projection with one through eight live rows. One row is the anchor. Eight rows include seven predictions.
+
+```sh
+python3 tune.py common-r8-mv-xmx-bf16-verify --plan
+python3 tune.py qwen4-35b-r8-hc-up-mix-xmx-verify --plan
+python3 tune.py qwen4exp-r8-hc-up-mix-xmx-verify --plan
+```
+
+For `common_r8`, `split=0` keeps each shape's production K split. The alternatives use 1, 2, 4, 8 or 16
+subgroups of 16 lanes. The checker changes both the split argument and the group size. Timing keeps
+the production launch in the first arm. A nonzero split needs a matching engine launch and cannot
+be staged by the comparison tool. Changing reduction order can affect rounding. Check model outputs
+before using a kernel result. The fused mixer keeps its 128-lane launch and varies loop expansion only.
+
+### Other fixed launches
+
 [Dense shapes](profiler/kernels/dense_family.py) cover partial tiles, banded traversal,
 float and half outputs, SiLU and sigmoid.
 The reference takes a double-precision dot product of the rounded inputs. The change applies to the

@@ -71,9 +71,12 @@ def _apply(spec: Native, root: Path, params: Schedule) -> None:
     start = text.index(spec.loop)
     header = text[start : text.index("{", start)]
     match = re.fullmatch(r"\s*for \(uint (\w+) = (?:0|k0); (\w+ <=? [\w /+]+); (\w+(?:\+\+| \+= \d+u?))\) ", header)
-    if not match:
+    if header.strip() == "for (; k + 64u <= kend; k += 64u)":
+        condition, step = "k + 64u <= kend", "k += 64u"
+    elif match:
+        _, condition, step = match.groups()
+    else:
         raise ValueError("unsupported loop header")
-    _, condition, step = match.groups()
     # Only expand simple counted loops with no jumps or conditional braces.
     depth = 0
     for i in range(start + len(header), len(text)):

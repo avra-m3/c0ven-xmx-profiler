@@ -67,7 +67,11 @@ class Native(unittest.TestCase):
             self.assertTrue(screen({}, {**info, k: v}))
 
     def test_decode_variants(self):
-        entries = [a for a in ADAPTERS.values() if a.kernel.entry in ("mv_xmx_bf16", "hc_up_mix_xmx")]
+        entries = [
+            a
+            for a in ADAPTERS.values()
+            if a.kernel.entry in ("mv_xmx_bf16", "hc_up_mix_xmx") and not a.kernel.name.endswith("-verify")
+        ]
         self.assertEqual(len(entries), 8)
         for a in entries:
             limit = 8 if a.kernel.module.endswith("_r8") else 16
@@ -81,6 +85,54 @@ class Native(unittest.TestCase):
             a.kernel.apply(Path(tmp), {"unroll": 2})
             self.assertIn("if (!(k < k0 + kc)) break;", file.read_text())
             self.assertIn("#if STEP_ROWS == 8", file.read_text())
+
+    def test_verification_shapes(self):
+        entries = {a.kernel.module: a for key, a in ADAPTERS.items() if key.endswith("-verify")}
+        self.assertEqual(set(entries), {"common_r8", "qwen4_35b_r8", "qwen4exp_r8", "qwen4exp_e256_r8"})
+        for a in entries.values():
+            for n, k in {(w["rows"], w["k"]) for w in a.workloads}:
+                widths = [w["tokens"] for w in a.workloads if w["rows"] == n and w["k"] == k]
+                self.assertEqual(widths, list(range(1, 9)))
+            self.assertIn(a.kernel.module + ".bin", a.source(Path()))
+        a = entries["common_r8"]
+        self.assertEqual(len(a.workloads), 64)
+        self.assertEqual(a.check_arguments(a.kernel.baseline), ["16", "0", "1"])
+        for split in (1, 2, 4, 8, 16):
+            p = {"split": split, "unroll": 2}
+            self.assertTrue(all(w["k"] % (16 * split) == 0 for w in a.workloads))
+            self.assertFalse(a.comparison_supported(p))
+            self.assertEqual(a.arguments(p, 5), ["5", "16", str(split), str(16 * split)])
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            file = root / "kernels/common.cl"
+            file.parent.mkdir()
+            loop = "  for (; k + 64u <= kend; k += 64u) { compute(); }"
+            file.write_text(loop)
+            a.kernel.apply(root, a.kernel.baseline)
+            self.assertEqual(file.read_text(), loop)
+            a.kernel.apply(root, {"unroll": 2, "split": 8})
+            self.assertIn("if (!(k + 64u <= kend)) break;", file.read_text())
+            self.assertEqual(file.read_text().count("compute();"), 3)
+            file.write_text(loop + loop)
+            with self.assertRaises(ValueError):
+                a.kernel.apply(root, a.kernel.baseline)
+
+    def test_verification_mixer_build(self):
+        a = ADAPTERS["qwen4exp-e256-r8-hc-up-mix-xmx-verify"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests = root / "core/tests"
+            tests.mkdir(parents=True)
+            file = root / "kernels/shared/qwen-family/hc_decode.h"
+            file.parent.mkdir(parents=True)
+            file.write_text("  for (uint k = 0; k < Q_HC_LR; k += 16) { compute(); }\nx = mix * Q_HC_MEAN;\n        xb")
+            a.kernel.apply(root, {"unroll": 1})
+            self.assertIn("#if STEP_ROWS == 8 && Q_EMBD == 2560 && RT_EXPERTS == 256", file.read_text())
+            self.assertIn("opencl_unroll_hint(1)", file.read_text())
+            a.configure(root, "20.1.0", True)
+            self.assertIn(" = -mix * Q_HC_MEAN;", file.read_text())
+            self.assertIn("../ze/arch.cpp", (tests / "CMakeLists.txt").read_text())
+            self.assertIn('ip = "20.1.0"', (tests / "profile_check.cpp").read_text())
 
     def test_dense_precision_is_local_to_default_tile(self):
         for kind, guard in (("bf16", "&& defined(BF16)"), ("f16", "&& !defined(BF16)")):

@@ -17,9 +17,22 @@ using namespace engine;
 
 struct Tile { unsigned columns, rows, local; };
 
+#ifdef PROFILE_VERIFY
+// Verification builds load the selected native module directly. The engine's
+// single-directory Library cannot represent two independent arms.
+struct Modules {
+  ze::Module module;
+  Modules(ze::Runtime &rt, const std::string &root)
+      : module(rt, 0, root + "/" + rt.cards()[0].ip() + "/@MODULE@.bin") {}
+  ze_kernel_handle_t get(unsigned, const char *, const char *entry) { return module.kernel(entry); }
+};
+#else
+using Modules = ze::Library;
+#endif
+
 struct Fixture {
   ze::Runtime &rt;
-  ze::Library &baseline, &candidate;
+  Modules &baseline, &candidate;
   unsigned index, rounds;
   Tile tile;
   ze::List copy{rt, 0, ze::List::immediate};
@@ -74,7 +87,7 @@ struct Fixture {
 #endif
   void run(std::initializer_list<ze::Arg> args, unsigned x, unsigned y, unsigned z, unsigned local,
            const std::function<void()> &restore = {}, Tile alternate = {}) {
-    auto kernel = [](ze::Library &lib) { return lib.get(0, "@MODULE@", "@ENTRY@"); };
+    auto kernel = [](Modules &lib) { return lib.get(0, "@MODULE@", "@ENTRY@"); };
     if (!rounds) {
       copy.launch(kernel(baseline), args, x, y, z, local);
       copy.synchronize();
@@ -135,8 +148,13 @@ int main(int argc, char **argv) {
   if (timing && (rounds < 3 || rounds > 100)) return 2;
   if (!test::gpus()) return test::no_gpu();
   ze::Runtime rt;
-  ze::Library a(rt, timing ? argv[1] : ENGINE_KERNEL_DIR), b(rt, timing ? argv[2] : ENGINE_KERNEL_DIR);
+#ifdef PROFILE_VERIFY
+  const auto root = timing ? std::string(argv[1]) : ze::build_path(ENGINE_KERNEL_DIR);
+  Modules a(rt, root), b(rt, timing ? argv[2] : root);
+#else
+  Modules a(rt, timing ? argv[1] : ENGINE_KERNEL_DIR), b(rt, timing ? argv[2] : ENGINE_KERNEL_DIR);
   if (a.spirv(0) || b.spirv(0)) return 2;
+#endif
   if (timing) {
     profile::device(rt);
   } else {
